@@ -164,6 +164,7 @@ export async function primaryName(client: PublicClient, address: Address): Promi
 export const STRATEGY_KEYS = [
   'description', 's2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.tokenOut', 's2t.paused',
   's2t.owner', 's2t.executions', 's2t.rejections', 's2t.volumeEthWei', 's2t.volumeOut', 's2t.forkOf',
+  's2t.guaranteed', 's2t.bond', // best-execution bond (resolver serves these once the bond build is deployed; '' before)
 ] as const;
 export const POLICY_KEYS = ['s2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.paused'];
 
@@ -185,6 +186,8 @@ export type Strategy = {
   tokenOut: Address; symbolOut: string; poolFee: number; pool: Hex;
   executions: number; rejections: number; volumeEth: bigint; volumeOut: bigint;
   forkOf: string | null; // parent strategy name if this one is a fork
+  guaranteed: boolean; // s2t.guaranteed = "1": a bond tops losing fills up to the plain-swap benchmark
+  bond: string | null; // s2t.bond as served by the resolver (null before the bond build)
   demoted: boolean | null; // null = this router build has no demotion flag
   score: OnchainScore | null; // null = this router build has no scorecard()
   spotOutPerEth: number | null; // USDC per 1 ETH at the pool's current price
@@ -252,6 +255,7 @@ export async function inspect(client: PublicClient, dep: Deployment, labelOrName
     executions: Number(t['s2t.executions'] || 0), rejections: Number(t['s2t.rejections'] || 0),
     volumeEth: big(t['s2t.volumeEthWei']), volumeOut: big(t['s2t.volumeOut']),
     forkOf: t['s2t.forkOf'] || null,
+    guaranteed: t['s2t.guaranteed'] === '1' || t['s2t.guaranteed'] === 'true', bond: t['s2t.bond'] || null,
     demoted, score, spotOutPerEth,
   };
 }
@@ -305,20 +309,26 @@ export type Fill = {
   oracleOut: bigint | null; benchmarkOut: bigint | null;
   reason: Reason | null;
   feeWaived: boolean; demotedHere: boolean; refundEscrowed: boolean; royalty: bigint; // royalty: USDC paid to the parent strategy's owner (forks)
+  guaranteePaid: bigint; guaranteeShortfall: bigint; // best-execution bond top-up sent to the sender (GuaranteePaid)
   txHash: Hex; blockNumber: bigint; logIndex: number;
 };
 
 /** Decodes every router event in a set of logs and folds them into one Fill per tx+router. */
+// GuaranteePaid ships with the bond build; decode it even if src/abi.ts predates it (sync-abi replaces this).
+const guaranteeEvent = parseAbi(['event GuaranteePaid(address indexed sender, uint256 shortfall, uint256 paid)']);
+const hasGuaranteeEvent = routerAbi.some((x: any) => x.type === 'event' && x.name === 'GuaranteePaid');
+const decodeAbi = (hasGuaranteeEvent ? routerAbi : [...routerAbi, ...guaranteeEvent]) as Abi;
+
 export function foldLogs(logs: Log[]): Fill[] {
   const byKey = new Map<string, Fill>();
   const side: { key: string; name: string; args: any }[] = [];
   for (const log of logs) {
     let ev: any;
-    try { ev = decodeEventLog({ abi: routerAbi, data: log.data, topics: log.topics }); } catch { continue; }
+    try { ev = decodeEventLog({ abi: decodeAbi, data: log.data, topics: log.topics }) as any; } catch { continue; }
     const router = getAddress(log.address);
     const key = `${log.transactionHash}:${router}`;
     const a = ev.args ?? {};
-    const base = { router, txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0, feeWaived: false, demotedHere: false, refundEscrowed: false, royalty: 0n };
+    const base = { router, txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0, feeWaived: false, demotedHere: false, refundEscrowed: false, royalty: 0n, guaranteePaid: 0n, guaranteeShortfall: 0n };
     if (ev.eventName === 'Executed') {
       byKey.set(key, { ...base, kind: 'executed', sender: a.sender, ethIn: a.ethIn, fee: a.fee, amountOut: a.amountOut, oracleOut: a.oracleOut ?? null, benchmarkOut: a.benchmarkOut ?? a.benchmark ?? null, reason: 'OK' });
     } else if (ev.eventName === 'Rejected') {
@@ -332,11 +342,12 @@ export function foldLogs(logs: Log[]): Fill[] {
     if (s.name === 'Demoted') f.demotedHere = true;
     if (s.name === 'RefundEscrowed') f.refundEscrowed = true;
     if (s.name === 'ForkRoyalty') f.royalty += BigInt(s.args.amount ?? 0n);
+    if (s.name === 'GuaranteePaid') { f.guaranteePaid += BigInt(s.args.paid ?? 0n); f.guaranteeShortfall += BigInt(s.args.shortfall ?? 0n); }
   }
   return [...byKey.values()];
 }
 
-const routerEvents = routerAbi.filter((x: any) => x.type === 'event') as any[];
+const routerEvents = (decodeAbi as any[]).filter((x: any) => x.type === 'event');
 
 /** All router events of the given strategies, oldest first. Chunked for public RPC log limits. */
 export async function history(client: PublicClient, addresses: Address[], fromBlock: bigint, chunk = 45_000n): Promise<Fill[]> {
@@ -474,7 +485,8 @@ export type Ranked = { strategy: Strategy; preview: Preview | null; eligible: bo
 /** Selection rule (Nick, Dec 6): strategies are paid only for beating a plain Uniswap swap.
  *  1. drop paused / unreadable / over maxEth, and anything the router's own preview() rejects;
  *  2. demoted strategies only if nothing else fits;
- *  3. rank by on-chain win rate vs plain swap, then average uplift, then lower fee, then expected output. */
+ *  3. rank by on-chain win rate vs plain swap, then guaranteed (bonded) first at equal win rate,
+ *     then average uplift, then lower fee, then expected output. */
 export async function rankStrategies(client: PublicClient, dep: Deployment, strategies: Strategy[], ethIn: bigint, sender?: Address): Promise<Ranked[]> {
   const ranked = await Promise.all(strategies.map(async (s): Promise<Ranked> => {
     if (s.paused) return { strategy: s, preview: null, eligible: false, why: 'paused (s2t.paused)' };
@@ -482,12 +494,13 @@ export async function rankStrategies(client: PublicClient, dep: Deployment, stra
     const p = await preview(client, dep, s, ethIn, sender);
     if (p.reason !== 'OK') return { strategy: s, preview: p, eligible: false, why: `router preview(): ${p.reason}` };
     if (p.gasOk === false) return { strategy: s, preview: p, eligible: false, why: `simulation failed: ${p.gasError}` };
-    return { strategy: s, preview: p, eligible: true, why: `fee cap ${s.feeBps} bps · LP ${s.poolFee / 10_000}%${s.demoted ? ' · DEMOTED' : ''}` };
+    return { strategy: s, preview: p, eligible: true, why: `fee cap ${s.feeBps} bps · LP ${s.poolFee / 10_000}%${s.guaranteed ? ' · GUARANTEED' : ''}${s.demoted ? ' · DEMOTED' : ''}` };
   }));
   const key = (r: Ranked) => [
     r.eligible ? 1 : 0,
     r.strategy.demoted ? 0 : 1,
     r.strategy.score?.winRate ?? -1,
+    r.strategy.guaranteed ? 1 : 0,
     r.strategy.score?.avgUpliftBps ?? -1e9,
     -(r.strategy.feeBps ?? 1e9),
     Number(r.preview?.expectedOut ?? 0n),

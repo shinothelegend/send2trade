@@ -59,14 +59,14 @@ async function ruleAgent(ethStr: string) {
     if (!sim.ok || sim.data.verdict !== 'OK' || String(sim.data.gasEstimate).startsWith('would fail')) { log(`  ${c.y}skip${c.x} ${s.name}: ${sim.ok ? `preview ${sim.data.verdict} / gas ${sim.data.gasEstimate}` : sim.text}`); continue; }
     const v = s.vsPlainSwap;
     const score = typeof v === 'object' ? `win ${v.winRate === null ? 'n/a' : `${Math.round(v.winRate * 100)}%`} · uplift ${v.avgUpliftBps === null ? 'n/a' : `${v.avgUpliftBps.toFixed(1)} bps`}` : 'no scorecard';
-    log(`  ${c.g}ok${c.x}   ${s.name}: ${score} · fee cap ${s.feeCapBps} bps · expect ${sim.data.expectedUsdc} USDC (floor ${sim.data.floorUsdc})${s.demoted ? ` ${c.y}DEMOTED${c.x}` : ''}`);
-    cands.push({ s, sim, demoted: !!s.demoted, win: typeof v === 'object' ? v.winRate ?? -1 : -1, up: typeof v === 'object' ? v.avgUpliftBps ?? -1e9 : -1e9, fee: s.feeCapBps ?? 1e9, out: parseFloat(sim.data.expectedUsdc ?? '0') });
+    log(`  ${c.g}ok${c.x}   ${s.name}: ${score} · fee cap ${s.feeCapBps} bps · expect ${sim.data.expectedUsdc} USDC (floor ${sim.data.floorUsdc})${s.guaranteed ? ` ${c.g}GUARANTEED${c.x}` : ''}${s.demoted ? ` ${c.y}DEMOTED${c.x}` : ''}`);
+    cands.push({ s, sim, demoted: !!s.demoted, g: s.guaranteed ? 1 : 0, win: typeof v === 'object' ? v.winRate ?? -1 : -1, up: typeof v === 'object' ? v.avgUpliftBps ?? -1e9 : -1e9, fee: s.feeCapBps ?? 1e9, out: parseFloat(sim.data.expectedUsdc ?? '0') });
   }
   if (!cands.length) { log(`${c.r}No strategy can take ${ethStr} ETH. Nothing sent.${c.x}`); saveProof({ picked: null }); return; }
   const live = cands.filter((x) => !x.demoted);
   const pool = live.length ? live : cands;
   if (!live.length) log(`  ${c.y}every fitting strategy is demoted; using the best demoted one${c.x}`);
-  pool.sort((a, b) => b.win - a.win || b.up - a.up || a.fee - b.fee || b.out - a.out);
+  pool.sort((a, b) => b.win - a.win || b.g - a.g || b.up - a.up || a.fee - b.fee || b.out - a.out);
   const best = pool[0];
   log(`${c.b}pick → ${best.s.name}${c.x} (rule: not demoted → win rate vs plain swap → avg uplift → lower fee → expected output)`);
   notes.push(`Picked ${best.s.name}: ${best.demoted ? 'demoted, but nothing else fits; ' : ''}win rate vs plain swap ${best.win < 0 ? 'n/a' : `${Math.round(best.win * 100)}%`}, avg uplift ${best.up <= -1e9 ? 'n/a' : `${best.up.toFixed(1)} bps`}, fee cap ${best.fee} bps, expect ${best.out} USDC.`);
@@ -84,7 +84,7 @@ async function llmAgent() {
   const { tools } = await mcp.listTools();
   const allowed = dry ? tools.filter((t) => t.name !== 'execute') : tools;
   const system = `You are a trading client agent on Sepolia testnet. You pay Send2Trade strategies by ENS name using the MCP tools.
-Selection rule: call list_strategies; skip paused strategies and any whose maxEth is below the requested amount; call simulate on every remaining one and skip any whose verdict is not OK. Strategies are paid only for beating a plain Uniswap swap: prefer strategies that are not demoted (use a demoted one only if nothing else fits), then the highest on-chain winRate vs plain swap, then the highest avgUpliftBps, then the lower feeCapBps, then the higher expectedUsdc. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
+Selection rule: call list_strategies; skip paused strategies and any whose maxEth is below the requested amount; call simulate on every remaining one and skip any whose verdict is not OK. Strategies are paid only for beating a plain Uniswap swap: prefer strategies that are not demoted (use a demoted one only if nothing else fits), then the highest on-chain winRate vs plain swap, then guaranteed: true (bonded best execution) at equal winRate, then the highest avgUpliftBps, then the lower feeCapBps, then the higher expectedUsdc. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
   const messages: any[] = [{ role: 'user', content: request }];
   log(`${c.b}Client agent (${model}) ← "${request}"${c.x}`);
   for (let turn = 0; turn < 12; turn++) {

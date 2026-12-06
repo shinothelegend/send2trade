@@ -27,6 +27,7 @@ function card(s: Strategy) {
     tokenOut: s.symbolOut, tokenOutAddress: s.tokenOut, paused: s.paused, policyReadableOnchain: s.policyReadable,
     owner: s.owner, trust: s.trust === 'guarded' ? 'guarded (contract-owned name)' : s.trust === 'creator' ? 'creator-controlled (EOA can edit ENS policy instantly)' : 'unknown',
     demoted: s.demoted, forkOf: s.forkOf,
+    guaranteed: s.guaranteed, guarantee: s.guaranteed ? `bonded (s2t.bond ${s.bond}): a fill below the plain-swap benchmark is topped up from the bond in the same tx` : s.bond === null && !s.records['s2t.guaranteed'] ? 'no bond record (router build predates the guarantee)' : 'not bonded',
     vsPlainSwap: s.score ? { executions: s.score.executions, wins: s.score.wins, winRate: s.score.winRate, avgUpliftBps: s.score.avgUpliftBps, rejected: s.score.rejected } : 'this router build has no scorecard()',
     trackRecord: { executions: s.executions, rejections: s.rejections, volumeEth: formatEther(s.volumeEth) },
     spotUsdcPerEth: s.spotOutPerEth,
@@ -105,7 +106,7 @@ server.registerTool('execute', {
     return ok({
       name: r.name, to: r.to, from: account.address, ethIn: eth, status: r.status, txHash: r.txHash, explorer: txUrl(r.txHash), block: r.blockNumber,
       usdcOut: f?.kind === 'executed' ? usdc(f.amountOut) : undefined, oracleUsdc: usdc(f?.oracleOut ?? null) ?? undefined, plainSwapUsdc: usdc(f?.benchmarkOut ?? null) ?? undefined,
-      fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
+      fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee + f.guaranteePaid) : undefined, guaranteePaidUsdc: f?.guaranteePaid ? usdc(f.guaranteePaid) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
     });
   } catch (e) { return fail(e); }
 });
