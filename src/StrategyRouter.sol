@@ -90,6 +90,22 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
 
     event ForkRoyalty(address indexed parentOwner, bytes32 indexed parentNode, uint256 amount);
     event TierChosen(uint24 poolFee, uint256 quotedOut);
+    event GuaranteePaid(address indexed sender, uint256 shortfall, uint256 paid);
+    event Bonded(address indexed owner, uint256 amount, uint256 bondBalance);
+    event UnbondRequested(address indexed owner, uint256 amount, uint256 readyAt);
+    event Unbonded(address indexed owner, uint256 amount, uint256 bondBalance);
+
+    uint256 public constant UNBOND_DELAY = 10 minutes;
+    /// Best-execution bond, in tokenOut. If a fill pays less than the plain-swap benchmark, the
+    /// router tops the sender up from this bond in the same transaction. The bond belongs to the
+    /// strategy (it moves with the ENS name); only the name's current owner can bond or unbond.
+    uint256 public bondBalance;
+    uint256 public unbondAmount;
+    uint256 public unbondReadyAt;
+    uint256 public guaranteesPaid; // count
+    uint256 public guaranteeTotal; // tokenOut paid from the bond
+    error NotNameOwner();
+    error UnbondNotReady();
 
     constructor(IPoolManager pm, IStateView sv, IENSv2Registry reg, IAggregatorV3 feed) {
         poolManager = pm;
@@ -135,6 +151,7 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
             ) returns (bytes memory res) {
                 (uint256 out, uint256 fee) = abi.decode(res, (uint256, uint256));
                 _record(msg.sender, msg.value, out, fee, bench);
+                if (out < bench && bondBalance != 0) _payGuarantee(msg.sender, bench - out);
                 if (fee != 0) _splitFee(p, fee);
             } catch {
                 _reject(msg.sender, msg.value, Reason.SLIPPAGE_OR_SWAP_FAIL);
@@ -201,6 +218,52 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
     }
 
     /// Fees are paid in tokenOut; if the push to the name owner failed they wait here.
+    // ------------------------------------------------------------------ best-execution bond
+
+    function bond(uint256 amount) external {
+        _onlyNameOwner();
+        require(IERC20Min(tokenOut).transferFrom(msg.sender, address(this), amount), "bond transfer");
+        bondBalance += amount;
+        emit Bonded(msg.sender, amount, bondBalance);
+    }
+
+    /// Starts the time lock. The bond keeps covering fills until unbond() runs.
+    function requestUnbond(uint256 amount) external {
+        _onlyNameOwner();
+        unbondAmount = amount;
+        unbondReadyAt = block.timestamp + UNBOND_DELAY;
+        emit UnbondRequested(msg.sender, amount, unbondReadyAt);
+    }
+
+    function unbond() external {
+        _onlyNameOwner();
+        if (unbondReadyAt == 0 || block.timestamp < unbondReadyAt) revert UnbondNotReady();
+        uint256 a = unbondAmount < bondBalance ? unbondAmount : bondBalance;
+        bondBalance -= a;
+        unbondAmount = 0;
+        unbondReadyAt = 0;
+        require(IERC20Min(tokenOut).transfer(msg.sender, a), "unbond transfer");
+        emit Unbonded(msg.sender, a, bondBalance);
+    }
+
+    function guaranteeStats() external view returns (uint256 balance, uint256 count, uint256 total, uint256 pendingUnbond, uint256 readyAt) {
+        return (bondBalance, guaranteesPaid, guaranteeTotal, unbondAmount, unbondReadyAt);
+    }
+
+    function _payGuarantee(address to, uint256 shortfall) internal {
+        uint256 paid = shortfall < bondBalance ? shortfall : bondBalance;
+        bondBalance -= paid;
+        guaranteesPaid++;
+        guaranteeTotal += paid;
+        emit GuaranteePaid(to, shortfall, paid);
+        require(IERC20Min(tokenOut).transfer(to, paid), "guarantee transfer");
+    }
+
+    function _onlyNameOwner() internal view {
+        (bool ok, Policy memory p) = policy();
+        if (!ok || p.owner != msg.sender) revert NotNameOwner();
+    }
+
     function claimFees() external {
         uint256 a = feesOwed[msg.sender];
         if (a == 0) revert NothingToClaim();

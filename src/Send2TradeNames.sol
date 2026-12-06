@@ -201,6 +201,8 @@ contract Send2TradeNames {
             if (k == keccak256("s2t.volumeEthWei")) return LibStr.toString(sr.volumeEth());
             if (k == keccak256("s2t.volumeOut")) return LibStr.toString(sr.volumeOut());
             if (k == keccak256("s2t.owner")) return LibStr.toHex(owners[node]);
+            if (k == keccak256("s2t.guaranteed")) return sr.bondBalance() != 0 ? "1" : "0";
+            if (k == keccak256("s2t.bond")) return LibStr.toString(sr.bondBalance());
         }
         return texts[node][key];
     }
