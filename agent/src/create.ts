@@ -1,13 +1,14 @@
 // Create a strategy by chat ("agents start businesses"): Claude Haiku turns a plain request into
 // validated policy params, then the agent forks a parent strategy via the factory, which writes the
 // ENS records, and reads them back from ENS. Out-of-cap or unsafe requests are refused with a reason.
-import { formatEther, parseEther, type PublicClient, type WalletClient } from 'viem';
-import { forkStrategy, inspect, listLabels, txUrl, validatePolicy, type Deployment } from './core.js';
+import { formatEther, namehash, parseEther, type Abi, type PublicClient, type WalletClient } from 'viem';
+import { sepolia } from 'viem/chains';
+import { forkStrategy, inspect, listLabels, namesAbi, txUrl, validatePolicy, type Deployment } from './core.js';
 import { anthropicKey } from './node.js';
 
 export type CreateParams = { label: string; maxEth: string; feeBps: string; maxSlippageBps: string; parent: string };
 export type CreateResult =
-  | { ok: true; prompt: string; model: string; params: CreateParams; name: string; router: string; owner: string; forkedFrom: string; records: Record<string, string>; txs: { fork: string; explorer: string; block: string } }
+  | { ok: true; prompt: string; model: string; params: CreateParams; name: string; router: string; owner: string; forkedFrom: string; records: Record<string, string>; txs: { fork: string; explorer: string; block: string; description?: string; descriptionExplorer?: string } }
   | { ok: false; prompt: string; model: string; params: Partial<CreateParams> | null; refused: string };
 
 const TOOL = {
@@ -75,7 +76,16 @@ export async function createByChat(client: PublicClient, wallet: WalletClient, d
   if (exists) return { ok: false, prompt: text, model, params, refused: `${params.label}.${dep.parent} already exists` };
   const parent = await inspect(client, dep, params.parent!);
   const r = await forkStrategy(client, wallet, dep, parent, params.label!, { maxEth: params.maxEth, feeBps: params.feeBps, maxSlippageBps: params.maxSlippageBps });
-  const child = r.strategy;
+  // the factory copies the parent's description; replace it so it matches the new policy (owner-only setTexts)
+  const description = `Created by chat: "${text.slice(0, 160)}". Fork of ${parent.name}: ETH to USDC, up to ${params.maxEth} ETH per swap, fee cap ${params.feeBps} bps, max slippage ${params.maxSlippageBps} bps.`;
+  const descTx = await wallet.writeContract({
+    account: wallet.account!, chain: sepolia, address: r.strategy.resolver, abi: namesAbi as unknown as Abi, functionName: 'setTexts',
+    args: [namehash(r.strategy.name), [{ key: 'description', value: description }]],
+  });
+  const descRcpt = await client.waitForTransactionReceipt({ hash: descTx, timeout: 180_000 });
+  if (descRcpt.status !== 'success') throw new Error(`setTexts(description) reverted (tx ${descTx}); fork ${r.txHash} succeeded`);
+  const child = await inspect(client, dep, params.label!);
+  if (child.records.description !== description) throw new Error(`ENS read-back: description not updated after ${descTx}`);
   // read-back from ENS must match what Haiku proposed (maxEth compared as wei)
   const rec = child.records;
   const mismatch = [
@@ -88,7 +98,7 @@ export async function createByChat(client: PublicClient, wallet: WalletClient, d
     ok: true, prompt: text, model, params: params as CreateParams,
     name: child.name, router: child.address, owner: wallet.account!.address, forkedFrom: parent.name,
     records: Object.fromEntries(Object.entries(rec).filter(([, v]) => v !== '')),
-    txs: { fork: r.txHash, explorer: txUrl(r.txHash), block: r.blockNumber.toString() },
+    txs: { fork: r.txHash, explorer: txUrl(r.txHash), block: r.blockNumber.toString(), description: descTx, descriptionExplorer: txUrl(descTx) },
   };
 }
 
