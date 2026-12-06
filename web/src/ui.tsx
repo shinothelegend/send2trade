@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { txUrl } from '../../agent/src/core';
 
-/* Icons and primitives reused from the Seter terminal (same author, MIT). */
+/* Small shared primitives: icons, tx link, copy button. */
 const paths: Record<string, string> = {
   arrow: 'M5 12h14M13 6l6 6-6 6',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
@@ -16,13 +16,11 @@ const paths: Record<string, string> = {
   warn: 'M12 3l10 18H2zM12 10v5M12 18h.01',
   agent: 'M12 3v3M7 8h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3zM9.5 13h.01M14.5 13h.01',
   fork: 'M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0-.01M6 9v12',
+  chevron: 'M6 9l6 6 6-6',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2v2h-2z',
 };
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
-export function Wordmark() {
-  return <span className="wordmark wordmark--sm"><span className="s2t-mark" aria-hidden="true"><Icon name="arrow" size={16} /></span><b>Send2Trade</b></span>;
 }
 export function Tx({ hash, label }: { hash: string; label?: string }) {
   return <a className="tx" href={txUrl(hash)} target="_blank" rel="noreferrer">{label ?? `${hash.slice(0, 6)}…${hash.slice(-4)}`}<Icon name="external" size={12} /></a>;
