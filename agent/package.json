@@ -9,6 +9,7 @@
     "sync-abi": "node scripts/sync-abi.mjs",
     "mcp": "tsx src/mcp-server.ts",
     "agent": "tsx src/cli.ts",
+    "serve": "tsx src/serve.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

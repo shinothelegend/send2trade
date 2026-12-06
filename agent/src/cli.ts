@@ -26,6 +26,7 @@ const transport = new StdioClientTransport({
 const mcp = new Client({ name: 'send2trade-client-agent', version: '0.1.0' });
 await mcp.connect(transport);
 const trace: { tool: string; args: unknown; result: unknown; isError?: boolean }[] = [];
+const notes: string[] = []; // the agent's own words (Haiku text blocks, or the rule's pick reason)
 
 async function call(tool: string, a: Record<string, unknown> = {}) {
   log(`${c.dim}→ mcp ${tool}(${JSON.stringify(a)})${c.x}`);
@@ -40,8 +41,9 @@ async function call(tool: string, a: Record<string, unknown> = {}) {
 function saveProof(extra: Record<string, unknown>) {
   const dir = join(REPO, 'docs', 'proof'); mkdirSync(dir, { recursive: true });
   const file = join(dir, `agent-${new Date().toISOString().replace(/[:.]/g, '-')}${dry ? '-dry' : ''}.json`);
-  writeFileSync(file, JSON.stringify({ request, mode: llm ? 'llm' : 'rule', dry, at: new Date().toISOString(), ...extra, mcpTrace: trace }, null, 2));
-  log(`${c.dim}proof → ${file}${c.x}`);
+  writeFileSync(file, JSON.stringify({ request, mode: llm ? 'llm' : 'rule', dry, at: new Date().toISOString(), ...extra, notes, mcpTrace: trace }, null, 2));
+  console.log(`PROOF_FILE=${file}`);
+  
 }
 
 async function ruleAgent(ethStr: string) {
@@ -67,6 +69,7 @@ async function ruleAgent(ethStr: string) {
   pool.sort((a, b) => b.win - a.win || b.up - a.up || a.fee - b.fee || b.out - a.out);
   const best = pool[0];
   log(`${c.b}pick → ${best.s.name}${c.x} (rule: not demoted → win rate vs plain swap → avg uplift → lower fee → expected output)`);
+  notes.push(`Picked ${best.s.name}: ${best.demoted ? 'demoted, but nothing else fits; ' : ''}win rate vs plain swap ${best.win < 0 ? 'n/a' : `${Math.round(best.win * 100)}%`}, avg uplift ${best.up <= -1e9 ? 'n/a' : `${best.up.toFixed(1)} bps`}, fee cap ${best.fee} bps, expect ${best.out} USDC.`);
   if (dry) { saveProof({ picked: best.s.name }); return; }
   const ex = await call('execute', { name: best.s.name, eth: ethStr });
   if (!ex.ok) throw new Error(ex.text);
@@ -93,7 +96,7 @@ Selection rule: call list_strategies; skip paused strategies and any whose maxEt
     const body: any = await r.json();
     if (!r.ok) throw new Error(`Anthropic API ${r.status}: ${body?.error?.message ?? 'error'}`);
     messages.push({ role: 'assistant', content: body.content });
-    for (const b of body.content) if (b.type === 'text' && b.text.trim()) log(`${c.b}agent:${c.x} ${b.text.trim()}`);
+    for (const b of body.content) if (b.type === 'text' && b.text.trim()) { log(`${c.b}agent:${c.x} ${b.text.trim()}`); notes.push(b.text.trim()); }
     const uses = body.content.filter((b: any) => b.type === 'tool_use');
     if (!uses.length) break;
     const results = [];
