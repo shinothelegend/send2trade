@@ -237,9 +237,30 @@ function Ticket({ strategies, sel, setSel, wallet, onPreflight, onSent }: { stra
   </aside>;
 }
 
+/** Strategies ranked by what the router itself recorded: win rate vs a plain swap, then average uplift, then volume. */
+function Leaderboard({ strategies, fills, names }: { strategies: Strategy[]; fills: Fill[]; names: Record<string, string | null> }) {
+  const rows = strategies.map((s) => {
+    const sc = scorecard(fills.filter((f) => f.router.toLowerCase() === s.address.toLowerCase()));
+    return { s, sc, win: s.score?.winRate ?? null, up: s.score?.avgUpliftBps ?? null, ex: s.score?.executions ?? s.executions, wins: s.score?.wins ?? null };
+  }).sort((a, b) => ((b.win ?? -1) - (a.win ?? -1)) || ((b.up ?? -1e9) - (a.up ?? -1e9)) || (b.s.volumeEth > a.s.volumeEth ? 1 : b.s.volumeEth < a.s.volumeEth ? -1 : 0));
+  return <table className="tbl lb">
+    <thead><tr><th>#</th><th>Strategy</th><th>Win rate vs plain swap</th><th>Avg uplift</th><th>Volume</th><th>Fees earned</th><th>Fees waived</th><th>Owner</th></tr></thead>
+    <tbody>{rows.map((r, i) => <tr key={r.s.label} className={r.s.demoted ? 'lb-demoted' : ''}>
+      <td className="mono">{i + 1}</td>
+      <td><b>{r.s.label}</b>{r.s.demoted && <span className="bad-chip lb-chip">Demoted</span>}<small>fee cap {r.s.feeBps} bps · LP {r.s.poolFee / 10_000}%</small></td>
+      <td className="mono">{pct(r.win)}<small>{r.wins ?? 0} of {r.ex} fills</small></td>
+      <td className={`mono ${r.up && r.up > 0 ? 'up' : r.up && r.up < 0 ? 'down' : ''}`}>{bps(r.up)}</td>
+      <td className="mono">{Number(formatEther(r.s.volumeEth)).toFixed(4)} ETH</td>
+      <td className="mono">{usdc(r.sc.feesPaid, 4)} USDC</td>
+      <td className="mono">{r.sc.feesWaived}×</td>
+      <td>{r.s.owner ? <a className="tx" href={addrUrl(r.s.owner)} target="_blank" rel="noreferrer">{names[r.s.owner] ?? shortHex(r.s.owner)}<Icon name="external" size={11} /></a> : '?'}{r.s.owner && !names[r.s.owner] && <small>no primary ENS name</small>}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
 /* ---------------- audit log + scorecard + agent runs ---------------- */
 function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | null; error: string; strategies: Strategy[] | null; names: Record<string, string | null>; onPick: (f: Fill) => void }) {
-  const [tab, setTab] = useState<'log' | 'score' | 'agent'>('log');
+  const [tab, setTab] = useState<'log' | 'board' | 'score' | 'agent'>('log');
   const label = (r: Address) => strategies?.find((s) => s.address.toLowerCase() === r.toLowerCase())?.label ?? shortHex(r);
   const sorted = [...(fills ?? [])].reverse();
   const row = (f: Fill) => <li key={`${f.txHash}${f.router}`}><button className="arow" onClick={() => onPick(f)}>
@@ -249,7 +270,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
   </button></li>;
   return <section className="pnl bottom" id="audit" aria-label="Audit log">
     <header className="pnl-tabs btabs" role="tablist">
-      {([['log', 'Audit log', fills?.length], ['score', 'Scorecard', strategies?.length], ['agent', 'Agent runs', agentRuns.length]] as const).map(([k, t, n]) => <button key={k} role="tab" aria-selected={tab === k} className={`pnl-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{t}{n !== undefined && <small>{n}</small>}</button>)}
+      {([['log', 'Audit log', fills?.length], ['board', 'Leaderboard', strategies?.length], ['score', 'Scorecard', strategies?.length], ['agent', 'Agent runs', agentRuns.length]] as const).map(([k, t, n]) => <button key={k} role="tab" aria-selected={tab === k} className={`pnl-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{t}{n !== undefined && <small>{n}</small>}</button>)}
     </header>
     {tab === 'log' && (!dep ? <div className="tbl-wrap"><State kind="setup" title="Waiting for deployment">The audit log reads Executed and Rejected events from the routers once they are on Sepolia.</State></div>
       : error ? <div className="tbl-wrap"><State kind="error" title="Could not read router events">{error}</State></div>
@@ -258,6 +279,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
         <div><p className="audit-h up"><Icon name="check" size={14} />Allowed · {sorted.filter((f) => f.kind === 'executed').length}</p><ul className="alist">{sorted.filter((f) => f.kind === 'executed').map(row)}{!sorted.some((f) => f.kind === 'executed') && <li className="book-empty dim">No executed swaps yet</li>}</ul></div>
         <div><p className="audit-h down"><Icon name="ban" size={14} />Rejected + refunded · {sorted.filter((f) => f.kind === 'rejected').length}</p><ul className="alist">{sorted.filter((f) => f.kind === 'rejected').map(row)}{!sorted.some((f) => f.kind === 'rejected') && <li className="book-empty dim">No rejections yet</li>}</ul></div>
       </div>)}
+    {tab === 'board' && <div className="tbl-wrap">{!strategies ? <State kind={dep ? 'loading' : 'setup'} title={dep ? 'Loading…' : 'Waiting for deployment'} /> : <Leaderboard strategies={strategies} fills={fills ?? []} names={names} />}</div>}
     {tab === 'score' && <div className="tbl-wrap">{!strategies ? <State kind={dep ? 'loading' : 'setup'} title={dep ? 'Loading…' : 'Waiting for deployment'} /> : <table className="tbl">
       <thead><tr><th>Strategy</th><th>Executed</th><th>Rejected</th><th>Success</th><th>Volume</th><th>vs Chainlink</th><th>Win vs plain</th><th>Avg uplift</th><th>Fees paid (USDC)</th><th>Waived</th></tr></thead>
       <tbody>{strategies.map((s) => { const sc = scorecard((fills ?? []).filter((f) => f.router.toLowerCase() === s.address.toLowerCase())); return <tr key={s.label}>
@@ -279,7 +301,7 @@ export default function App() {
   const [caption, setCaption] = useState(dep ? 'Waiting for the next receipt' : 'Waiting for deployment');
   const [sel, setSel] = useState('');
   const audit = useAudit(dep, routers, (f) => showFill(f, 'live'));
-  const names = useNames((audit.data ?? []).map((f) => f.sender));
+  const names = useNames([...(audit.data ?? []).map((f) => f.sender), ...(st.data ?? []).flatMap((s) => (s.owner ? [s.owner] : []))]);
   useEffect(() => { if (!sel && st.data?.length) setSel(st.data[0].label); }, [st.data, sel]);
   const strategyOf = (r: Address) => st.data?.find((s) => s.address.toLowerCase() === r.toLowerCase());
 

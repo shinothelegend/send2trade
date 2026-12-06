@@ -383,3 +383,5 @@ img.obj { display: block; flex: none; object-fit: contain; }
 .readback { display: grid; gap: 2px; padding: 10px; border-radius: 10px; background: var(--up-soft); }
 .drawer .btn { justify-self: start; border-radius: 9px; }
 @media (max-width: 1280px) { .edit-grid { grid-template-columns: 1fr; } }
+.lb-chip { margin-left: 8px; vertical-align: middle; }
+.lb tr.lb-demoted td { opacity: .7; }
