@@ -3,7 +3,7 @@
 // missing, functions throw readable errors and callers show "Waiting for deployment" / the error.
 import {
   type Abi, type Address, type Hex, type PublicClient, type WalletClient, type Log,
-  createPublicClient, decodeAbiParameters, decodeEventLog, encodeFunctionData, formatEther,
+  createPublicClient, fallback, decodeAbiParameters, decodeEventLog, encodeFunctionData, formatEther,
   http, namehash, parseAbi, parseEther, toHex, getAddress,
 } from 'viem';
 import { sepolia } from 'viem/chains';
@@ -51,7 +51,8 @@ export function normalizeDeployment(raw: any): Deployment {
   if (!raw || typeof raw !== 'object') throw new Error('deployments/sepolia.json is empty or not JSON');
   const c = raw.contracts ?? raw.addresses ?? raw;
   const ens = raw.ens ?? {};
-  let parent: string = raw.parent ?? raw.parentName ?? ens.parent ?? ens.parentName ?? ens.name
+  const addrOf = (v: any): Address | undefined => (typeof v === 'string' ? v as Address : v?.address);
+  let parent: string = (typeof raw.parent === 'object' ? raw.parent?.name : raw.parent) ?? raw.parentName ?? ens.parent ?? ens.parentName ?? ens.name
     ?? (raw.parentLabel ?? ens.parentLabel ? `${raw.parentLabel ?? ens.parentLabel}.eth` : 'send2trade.eth');
   if (!parent.endsWith('.eth')) parent = `${parent}.eth`;
   let strategies: { label: string; address?: Address }[] = [];
@@ -63,18 +64,32 @@ export function normalizeDeployment(raw: any): Deployment {
   return {
     chainId: Number(raw.chainId ?? 11155111),
     parent,
-    names: c.names ?? c.Send2TradeNames ?? c.resolver,
-    scout: c.scout ?? c.ScoutAgent,
-    ensRegistry: ens.ethRegistry ?? ens.registry ?? c.ensEthRegistry ?? SEPOLIA.ensEthRegistry,
-    stateView: c.stateView ?? SEPOLIA.stateView,
+    names: addrOf(c.names ?? c.Send2TradeNames ?? c.resolver),
+    scout: addrOf(c.scoutAgent ?? c.scout ?? c.ScoutAgent),
+    ensRegistry: ens.ethRegistry ?? ens.registry ?? raw.external?.ensEthRegistry ?? SEPOLIA.ensEthRegistry,
+    stateView: raw.external?.uniswapV4StateView ?? c.stateView ?? SEPOLIA.stateView,
     fromBlock: fb !== undefined ? BigInt(fb) : 0n,
     strategies,
     raw,
   };
 }
 
+/** First block worth scanning for router events: the manifest's block, else the block of the names/router deploy tx. */
+export async function startBlock(client: PublicClient, dep: Deployment): Promise<bigint> {
+  if (dep.fromBlock) return dep.fromBlock;
+  const r: any = dep.raw;
+  const txs = [r?.contracts?.routerImplementation?.tx, r?.contracts?.names?.tx, ...(r?.strategies ?? []).map((s: any) => s.createTx)].filter(Boolean) as Hex[];
+  for (const tx of txs) {
+    try { const rc = await client.getTransactionReceipt({ hash: tx }); dep.fromBlock = rc.blockNumber; return rc.blockNumber; } catch { /* try next */ }
+  }
+  return 0n;
+}
+
+/** Small JSON-RPC batches (public gateways reject big ones), with the public node as fallback. */
 export function publicClient(rpcUrl?: string): PublicClient {
-  return createPublicClient({ chain: sepolia, transport: http(rpcUrl || PUBLIC_RPC, { batch: true, retryCount: 2 }) }) as PublicClient;
+  const opts = { batch: { batchSize: 8 }, retryCount: 3, retryDelay: 400 };
+  const urls = [...new Set([rpcUrl, PUBLIC_RPC].filter(Boolean) as string[])];
+  return createPublicClient({ chain: sepolia, transport: fallback(urls.map((u) => http(u, opts))) }) as PublicClient;
 }
 
 // ---------------------------------------------------------------- ENS (ENSv2 on Sepolia, ENSIP-10)
@@ -184,8 +199,10 @@ async function readScore(client: PublicClient, router: Address): Promise<Onchain
   const vals: unknown[] = Array.isArray(res) ? res : fn.outputs.length === 1 && typeof res === 'object' ? Object.values(res) : [res];
   const raw: Record<string, string> = {};
   fn.outputs.forEach((o: any, i: number) => { raw[o.name || `v${i}`] = String(vals[i]); });
-  const find = (...re: RegExp[]) => { const k = Object.keys(raw).find((k) => re.some((r) => r.test(k))); return k ? Number(raw[k]) : 0; };
-  const executions = find(/exec/i), wins = find(/win/i), upliftBpsTotal = find(/uplift/i), rejected = find(/reject/i);
+  const named = Object.keys(raw).some((k) => /exec/i.test(k));
+  const find = (re: RegExp, pos: number) => { const k = named ? Object.keys(raw).find((k) => re.test(k)) : `v${pos}`; return k && raw[k] !== undefined ? Number(raw[k]) : 0; };
+  // scorecard() -> (executions, wins, upliftBpsSum, rejections, demoted)
+  const executions = find(/exec/i, 0), wins = find(/win/i, 1), upliftBpsTotal = find(/uplift/i, 2), rejected = find(/reject/i, 3);
   return { executions, wins, upliftBpsTotal, rejected, winRate: executions ? wins / executions : null, avgUpliftBps: executions ? upliftBpsTotal / executions : null, raw };
 }
 
@@ -242,8 +259,8 @@ export function spotOut(amountIn: bigint, sqrtPriceX96: bigint): bigint {
 export type Preview = {
   name: string; address: Address; ethIn: bigint;
   reason: Reason; // the router's own preview(sender, ethIn)
-  minOut: bigint; fee: bigint; // from preview(): the price floor the swap must clear, and the fee
-  expectedOut: bigint | null; // at pool spot after LP fee, before impact (display)
+  minOut: bigint; fee: bigint; // from preview(): the price floor the swap must clear, and the performance fee (tokenOut units, 0 unless it beats a plain swap)
+  expectedOut: bigint | null; // to the sender: pool spot after LP fee, minus the fee, before impact (display)
   gasOk: boolean | null; gasError?: string; // eth_estimateGas of the real transfer from `sender`
 };
 
@@ -253,7 +270,7 @@ export async function preview(client: PublicClient, dep: Deployment, s: Strategy
   let expectedOut: bigint | null = null;
   try {
     const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [s.pool] });
-    expectedOut = (spotOut(ethIn - fee, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n;
+    expectedOut = (spotOut(ethIn, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n - fee;
   } catch { /* leave null */ }
   let gasOk: boolean | null = null, gasError: string | undefined;
   if (sender) {
@@ -268,7 +285,7 @@ export async function preview(client: PublicClient, dep: Deployment, s: Strategy
 export type Fill = {
   kind: 'executed' | 'rejected';
   router: Address; label?: string;
-  sender: Address; ethIn: bigint; fee: bigint; amountOut: bigint;
+  sender: Address; ethIn: bigint; fee: bigint /* tokenOut units, taken from amountOut */; amountOut: bigint /* gross swap output */;
   oracleOut: bigint | null; benchmarkOut: bigint | null;
   reason: Reason | null;
   feeWaived: boolean; demotedHere: boolean; refundEscrowed: boolean;
@@ -307,9 +324,10 @@ const routerEvents = routerAbi.filter((x: any) => x.type === 'event') as any[];
 /** All router events of the given strategies, oldest first. Chunked for public RPC log limits. */
 export async function history(client: PublicClient, addresses: Address[], fromBlock: bigint, chunk = 45_000n): Promise<Fill[]> {
   if (!addresses.length) return [];
+  if (!fromBlock) throw new Error('history: unknown start block (call startBlock(client, dep) first)');
   const latest = await client.getBlockNumber();
   const logs: Log[] = [];
-  for (let from = fromBlock || (latest > 40_000n ? latest - 40_000n : 0n); from <= latest; from += chunk) {
+  for (let from = fromBlock; from <= latest; from += chunk) {
     const to = from + chunk - 1n > latest ? latest : from + chunk - 1n;
     logs.push(...(await client.getLogs({ address: addresses, events: routerEvents, fromBlock: from, toBlock: to })) as Log[]);
   }
@@ -326,7 +344,7 @@ export const upliftBps = (f: Fill) => (f.kind === 'executed' ? bpsVs(f.amountOut
 export type Scorecard = {
   allowed: number; rejected: number; successRate: number | null; volumeEth: string;
   avgQualityBps: number | null; wins: number | null; winRate: number | null; avgUpliftBps: number | null;
-  feesPaidEth: string; feesWaived: number;
+  feesPaid: bigint; feesWaived: number; // fees in tokenOut units
 };
 export function scorecard(fills: Fill[]): Scorecard {
   const ex = fills.filter((f) => f.kind === 'executed');
@@ -342,7 +360,7 @@ export function scorecard(fills: Fill[]): Scorecard {
     wins: withBench.length ? wins : null,
     winRate: withBench.length ? wins / withBench.length : null,
     avgUpliftBps: avg(withBench.map(upliftBps)),
-    feesPaidEth: formatEther(ex.filter((f) => !f.feeWaived).reduce((a, f) => a + f.fee, 0n)),
+    feesPaid: ex.reduce((a, f) => a + f.fee, 0n),
     feesWaived: ex.filter((f) => f.feeWaived).length,
   };
 }
@@ -382,7 +400,7 @@ export async function rankStrategies(client: PublicClient, dep: Deployment, stra
     const p = await preview(client, dep, s, ethIn, sender);
     if (p.reason !== 'OK') return { strategy: s, preview: p, eligible: false, why: `router preview(): ${p.reason}` };
     if (p.gasOk === false) return { strategy: s, preview: p, eligible: false, why: `simulation failed: ${p.gasError}` };
-    return { strategy: s, preview: p, eligible: true, why: `fee ${s.feeBps} bps · LP ${s.poolFee / 10_000}%${s.demoted ? ' · DEMOTED' : ''}` };
+    return { strategy: s, preview: p, eligible: true, why: `fee cap ${s.feeBps} bps · LP ${s.poolFee / 10_000}%${s.demoted ? ' · DEMOTED' : ''}` };
   }));
   const key = (r: Ranked) => [
     r.eligible ? 1 : 0,

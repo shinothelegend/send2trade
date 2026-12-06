@@ -2,10 +2,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createWalletClient, http, parseEther, type Hex, type PublicClient } from 'viem';
+import { createWalletClient, fallback, http, parseEther, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
-import { normalizeDeployment, publicClient, type Deployment } from './core.js';
+import { PUBLIC_RPC, normalizeDeployment, publicClient, type Deployment } from './core.js';
 
 export const AGENT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO = join(AGENT_DIR, '..');
@@ -57,7 +57,8 @@ export async function testnetWallet(client: PublicClient) {
   const chainId = await client.getChainId();
   if (chainId !== sepolia.id) throw new Error(`testnet guard: RPC chainId ${chainId} is not Sepolia (11155111); refusing to sign`);
   const account = privateKeyToAccount(env.privateKey);
-  return { account, wallet: createWalletClient({ account, chain: sepolia, transport: http(env.rpcUrl) }), env };
+  const urls = [...new Set([PUBLIC_RPC, env.rpcUrl].filter(Boolean) as string[])];
+  return { account, wallet: createWalletClient({ account, chain: sepolia, transport: fallback(urls.map((u) => http(u, { retryCount: 3, retryDelay: 500 }))) }), env };
 }
 
 /** Reads ANTHROPIC_API_KEY from the env file without echoing it. */

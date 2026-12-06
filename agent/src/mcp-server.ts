@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { formatEther, formatUnits, parseEther, type Address } from 'viem';
 import { z } from 'zod';
 import {
-  execute, history, inspect, listStrategies, preview, qualityBps, scorecard, upliftBps, txUrl, addrUrl, eip681,
+  execute, history, inspect, startBlock, listStrategies, preview, qualityBps, scorecard, upliftBps, txUrl, addrUrl, eip681,
   type Strategy,
 } from './core.js';
 import { clients, loadDeployment, testnetWallet } from './node.js';
@@ -22,7 +22,7 @@ function card(s: Strategy) {
     name: s.name, router: s.address, explorer: addrUrl(s.address),
     description: s.description,
     maxEth: s.maxEth !== null ? formatEther(s.maxEth) : null, dailyCapEth: s.dailyCap !== null ? formatEther(s.dailyCap) : null,
-    feeBps: s.feeBps, maxSlippageBps: s.slippageBps, uniswapPoolFeePct: s.poolFee / 10_000,
+    feeCapBps: s.feeBps, performanceFee: 'zero unless the fill beats a plain 0.30% Uniswap swap; then up to half the uplift, capped at feeCapBps of output (USDC)', maxSlippageBps: s.slippageBps, uniswapPoolFeePct: s.poolFee / 10_000,
     tokenOut: s.symbolOut, tokenOutAddress: s.tokenOut, paused: s.paused, policyReadableOnchain: s.policyReadable,
     owner: s.owner, trust: s.trust === 'guarded' ? 'guarded (contract-owned name)' : s.trust === 'creator' ? 'creator-controlled (EOA can edit ENS policy instantly)' : 'unknown',
     demoted: s.demoted,
@@ -55,14 +55,14 @@ server.registerTool('inspect', {
   try {
     const dep = loadDeployment(); const { client } = clients();
     const s = await inspect(client, dep, name);
-    const fills = await history(client, [s.address], dep.fromBlock);
+    const fills = await history(client, [s.address], await startBlock(client, dep));
     return ok({
       ...card(s), ensResolver: s.resolver, records: s.records,
       scorecard: scorecard(fills),
       recent: fills.slice(-10).reverse().map((f) => ({
         kind: f.kind, sender: f.sender, ethIn: formatEther(f.ethIn), usdcOut: f.kind === 'executed' ? usdc(f.amountOut) : undefined,
         reason: f.kind === 'rejected' ? f.reason : undefined, qualityBpsVsOracle: qualityBps(f) ?? undefined, upliftBpsVsPlainSwap: upliftBps(f) ?? undefined,
-        fee: f.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${formatEther(f.fee)} ETH`) : undefined, tx: txUrl(f.txHash),
+        fee: f.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, tx: txUrl(f.txHash),
       })),
     });
   } catch (e) { return fail(e); }
@@ -80,8 +80,8 @@ server.registerTool('simulate', {
     const p = await preview(client, dep, s, parseEther(eth), sender as Address | undefined);
     return ok({
       name: s.name, to: s.address, ethIn: eth, verdict: p.reason,
-      feeEth: formatEther(p.fee), floorUsdc: usdc(p.minOut), expectedUsdc: usdc(p.expectedOut),
-      demoted: s.demoted, winRate: s.score?.winRate ?? null, avgUpliftBps: s.score?.avgUpliftBps ?? null, feeBps: s.feeBps,
+      performanceFeeUsdc: usdc(p.fee), floorUsdc: usdc(p.minOut), expectedUsdc: usdc(p.expectedOut),
+      demoted: s.demoted, winRate: s.score?.winRate ?? null, avgUpliftBps: s.score?.avgUpliftBps ?? null, feeCapBps: s.feeBps,
       gasEstimate: p.gasOk === null ? 'no signer configured' : p.gasOk ? 'ok' : `would fail: ${p.gasError}`,
       note: p.reason === 'OK' ? 'Sending this amount should swap.' : 'Sending this amount will be refunded in the same transaction.',
     });
@@ -104,7 +104,7 @@ server.registerTool('execute', {
     return ok({
       name: r.name, to: r.to, from: account.address, ethIn: eth, status: r.status, txHash: r.txHash, explorer: txUrl(r.txHash), block: r.blockNumber,
       usdcOut: f?.kind === 'executed' ? usdc(f.amountOut) : undefined, oracleUsdc: usdc(f?.oracleOut ?? null) ?? undefined, plainSwapUsdc: usdc(f?.benchmarkOut ?? null) ?? undefined,
-      fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived' : `${formatEther(f.fee)} ETH`) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
+      fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
     });
   } catch (e) { return fail(e); }
 });

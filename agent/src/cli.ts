@@ -39,7 +39,7 @@ async function call(tool: string, a: Record<string, unknown> = {}) {
 
 function saveProof(extra: Record<string, unknown>) {
   const dir = join(REPO, 'docs', 'proof'); mkdirSync(dir, { recursive: true });
-  const file = join(dir, `agent-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const file = join(dir, `agent-${new Date().toISOString().replace(/[:.]/g, '-')}${dry ? '-dry' : ''}.json`);
   writeFileSync(file, JSON.stringify({ request, mode: llm ? 'llm' : 'rule', dry, at: new Date().toISOString(), ...extra, mcpTrace: trace }, null, 2));
   log(`${c.dim}proof → ${file}${c.x}`);
 }
@@ -57,8 +57,8 @@ async function ruleAgent(ethStr: string) {
     if (!sim.ok || sim.data.verdict !== 'OK' || String(sim.data.gasEstimate).startsWith('would fail')) { log(`  ${c.y}skip${c.x} ${s.name}: ${sim.ok ? `preview ${sim.data.verdict} / gas ${sim.data.gasEstimate}` : sim.text}`); continue; }
     const v = s.vsPlainSwap;
     const score = typeof v === 'object' ? `win ${v.winRate === null ? 'n/a' : `${Math.round(v.winRate * 100)}%`} · uplift ${v.avgUpliftBps === null ? 'n/a' : `${v.avgUpliftBps.toFixed(1)} bps`}` : 'no scorecard';
-    log(`  ${c.g}ok${c.x}   ${s.name}: ${score} · fee ${s.feeBps} bps · expect ${sim.data.expectedUsdc} USDC (floor ${sim.data.floorUsdc})${s.demoted ? ` ${c.y}DEMOTED${c.x}` : ''}`);
-    cands.push({ s, sim, demoted: !!s.demoted, win: typeof v === 'object' ? v.winRate ?? -1 : -1, up: typeof v === 'object' ? v.avgUpliftBps ?? -1e9 : -1e9, fee: s.feeBps ?? 1e9, out: parseFloat(sim.data.expectedUsdc ?? '0') });
+    log(`  ${c.g}ok${c.x}   ${s.name}: ${score} · fee cap ${s.feeCapBps} bps · expect ${sim.data.expectedUsdc} USDC (floor ${sim.data.floorUsdc})${s.demoted ? ` ${c.y}DEMOTED${c.x}` : ''}`);
+    cands.push({ s, sim, demoted: !!s.demoted, win: typeof v === 'object' ? v.winRate ?? -1 : -1, up: typeof v === 'object' ? v.avgUpliftBps ?? -1e9 : -1e9, fee: s.feeCapBps ?? 1e9, out: parseFloat(sim.data.expectedUsdc ?? '0') });
   }
   if (!cands.length) { log(`${c.r}No strategy can take ${ethStr} ETH. Nothing sent.${c.x}`); saveProof({ picked: null }); return; }
   const live = cands.filter((x) => !x.demoted);
@@ -81,7 +81,7 @@ async function llmAgent() {
   const { tools } = await mcp.listTools();
   const allowed = dry ? tools.filter((t) => t.name !== 'execute') : tools;
   const system = `You are a trading client agent on Sepolia testnet. You pay Send2Trade strategies by ENS name using the MCP tools.
-Selection rule: call list_strategies; skip paused strategies and any whose maxEth is below the requested amount; call simulate on every remaining one and skip any whose verdict is not OK. Strategies are paid only for beating a plain Uniswap swap: prefer strategies that are not demoted (use a demoted one only if nothing else fits), then the highest on-chain winRate vs plain swap, then the highest avgUpliftBps, then the lower feeBps, then the higher expectedUsdc. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
+Selection rule: call list_strategies; skip paused strategies and any whose maxEth is below the requested amount; call simulate on every remaining one and skip any whose verdict is not OK. Strategies are paid only for beating a plain Uniswap swap: prefer strategies that are not demoted (use a demoted one only if nothing else fits), then the highest on-chain winRate vs plain swap, then the highest avgUpliftBps, then the lower feeCapBps, then the higher expectedUsdc. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
   const messages: any[] = [{ role: 'user', content: request }];
   log(`${c.b}Client agent (${model}) ← "${request}"${c.x}`);
   for (let turn = 0; turn < 12; turn++) {
