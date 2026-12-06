@@ -406,3 +406,6 @@ img.obj { display: block; flex: none; object-fit: contain; }
 .tl-chosen::before { background: var(--accent) !important; }
 .tl-chosen b { color: var(--accent-2); }
 .tl-skip b { color: var(--gold); }
+.lineage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--accent-2); padding: 6px 10px; border-radius: 9px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.lineage b { color: var(--ink); font-weight: 700; }
+.edit-grid { align-items: end; }

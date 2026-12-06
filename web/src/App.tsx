@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { formatEther, formatUnits, parseEther, type Address } from 'viem';
 import {
-  EDITABLE_KEYS, addrUrl, eip681, inspect, validatePolicy, writePolicy, preview, qualityBps, receiptOf, routerAbi, scorecard, upliftBps,
+  EDITABLE_KEYS, addrUrl, eip681, forkStrategy, inspect, validatePolicy, writePolicy, preview, qualityBps, receiptOf, routerAbi, scorecard, upliftBps,
   type Fill, type Strategy,
 } from '../../agent/src/core';
 import { client, useAgentRuns, type AgentProof, deployment, ensureSepolia, useAudit, useNames, useStrategies, useWallet, type Wallet } from './data';
@@ -61,6 +61,42 @@ function TrustBadge({ s }: { s: Strategy }) {
   return <span className="bad-chip">Owner unknown</span>;
 }
 
+const lpLabel = (s: Strategy) => (s.poolFee === 0 ? 'best tier' : `${s.poolFee / 10_000}%`);
+
+/** Fork into your own subname: same token and pool setting, editable limits; 20% of the fork's fees go to the parent's owner. */
+function ForkPanel({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone: () => void }) {
+  const [label, setLabel] = useState(`${s.label}-fork`);
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(EDITABLE_KEYS.map((k) => [k, s.records[k] ?? ''])));
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState<{ txHash: string; strategy: Strategy } | null>(null);
+  const labelErr = /^[a-z0-9-]{1,63}$/.test(label) ? null : 'lowercase letters, digits and dashes';
+  const errors = Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, v.trim() ? validatePolicy(k, v) : null]));
+  const invalid = !!labelErr || Object.values(errors).some(Boolean);
+  async function fork() {
+    setErr(''); setDone(null);
+    if (!wallet.account || !wallet.wallet) { await wallet.connect(); return; }
+    try {
+      setBusy('Switching to Sepolia…'); await ensureSepolia();
+      setBusy('Confirm forkStrategy in your wallet…');
+      const r = await forkStrategy(client, wallet.wallet, dep!, s, label, { maxEth: vals['s2t.maxEth'], feeBps: vals['s2t.feeBps'], maxSlippageBps: vals['s2t.maxSlippageBps'] });
+      setDone(r); onDone();
+    } catch (e: any) { setErr(e?.shortMessage || e?.message || String(e)); }
+    finally { setBusy(''); }
+  }
+  return <div className="drawer">
+    <p className="label">Fork {s.name} into your own name</p>
+    <label className="fld"><span>New name</span><div className="fld-in"><input value={label} onChange={(e) => setLabel(e.target.value.toLowerCase())} aria-label="New strategy label" /><em>.{dep!.parent}</em></div>{labelErr && <small className="warn">{labelErr}</small>}</label>
+    <div className="edit-grid">{EDITABLE_KEYS.map((k) => <label key={k} className="fld"><span>{KEY_LABEL[k]}</span>
+      <div className="fld-in"><input inputMode="decimal" value={vals[k]} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} aria-label={`Fork ${k}`} /></div>
+      {errors[k] && <small className="warn">{errors[k]}</small>}</label>)}</div>
+    <button className="btn btn-primary btn-sm" disabled={invalid || !!busy} onClick={fork}>{busy || (wallet.account ? `Fork as ${label}.${dep!.parent}` : 'Connect wallet to fork')}</button>
+    {err && <p className="form-note down" role="alert">{err}</p>}
+    {done && <div className="readback" role="status"><p className="label up">Forked · read back from ENS</p><p className="mono small"><b>{done.strategy.name}</b> → {shortHex(done.strategy.address)}</p><p className="mono small">s2t.forkOf = {done.strategy.forkOf}</p><Tx hash={done.txHash} /></div>}
+    <p className="form-note">You own the new name and its fees. Same token and pool setting as the parent; your limits are capped by the router (0.1 ETH, 100 bps fee, 1000 bps slippage). 20% of any performance fee your fork earns goes to the owner of {s.label}.</p>
+  </div>;
+}
+
 const KEY_LABEL: Record<string, string> = { 's2t.maxEth': 'Max per send (ETH)', 's2t.feeBps': 'Fee cap (bps)', 's2t.maxSlippageBps': 'Slippage cap (bps)' };
 
 /** Owner-only: writes s2t.* policy records through the resolver; the router reads them in the very next send. */
@@ -100,7 +136,7 @@ function EditPolicy({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone
 }
 
 function StrategyCard({ s, fills, selected, onSelect, onXray, wallet, onChanged }: { s: Strategy; fills: Fill[]; selected: boolean; onSelect: () => void; onXray: () => void; wallet: Wallet; onChanged: () => void }) {
-  const [drawer, setDrawer] = useState<'' | 'ens' | 'pay' | 'agent' | 'edit'>('');
+  const [drawer, setDrawer] = useState<'' | 'ens' | 'pay' | 'agent' | 'edit' | 'fork'>('');
   const [qr, setQr] = useState('');
   const sc = scorecard(fills);
   const win = s.score?.winRate ?? sc.winRate;
@@ -115,6 +151,7 @@ function StrategyCard({ s, fills, selected, onSelect, onXray, wallet, onChanged 
       <div className="scard-title"><b>{s.label}</b><small className="mono">.{dep!.parent}</small></div>
       <div className="scard-badges"><TrustBadge s={s} />{s.demoted && <span className="bad-chip">Demoted</span>}{s.paused && <span className="bad-chip">Paused</span>}{!s.policyReadable && <span className="bad-chip" title="The router cannot parse this name's policy records: every send is refunded">Policy unreadable</span>}</div>
     </header>
+    {s.forkOf && <p className="lineage"><Icon name="fork" size={13} />forked from <b>{s.forkOf}</b> · royalties paid to parent <b className="mono">{usdc(fills.reduce((a, f) => a + f.royalty, 0n), 4)} USDC</b></p>}
     <p className="scard-desc">{s.description || <span className="dim">No description record</span>}</p>
     <dl className="scard-grid">
       <div><dt>Fee cap (on uplift only)</dt><dd className="mono">{s.feeBps ?? '?'} bps</dd></div>
@@ -133,7 +170,9 @@ function StrategyCard({ s, fills, selected, onSelect, onXray, wallet, onChanged 
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'pay'} onClick={() => toggle('pay')}><Icon name="qr" size={13} />Pay link</button>
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'agent'} onClick={() => toggle('agent')}><Icon name="agent" size={13} />Run via Client Agent</button>
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'edit'} onClick={() => toggle('edit')}><Icon name="lock" size={13} />Edit policy</button>
+      <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'fork'} onClick={() => toggle('fork')}><Icon name="fork" size={13} />Fork</button>
     </div>
+    {drawer === 'fork' && <ForkPanel s={s} wallet={wallet} onDone={onChanged} />}
     {drawer === 'edit' && <EditPolicy s={s} wallet={wallet} onDone={onChanged} />}
     {drawer === 'ens' && <div className="drawer">
       <p className="label">Live from ENS · resolver {shortHex(s.resolver)} · owner {s.owner ? shortHex(s.owner) : '?'}</p>
@@ -247,7 +286,7 @@ function Leaderboard({ strategies, fills, names }: { strategies: Strategy[]; fil
     <thead><tr><th>#</th><th>Strategy</th><th>Win rate vs plain swap</th><th>Avg uplift</th><th>Volume</th><th>Fees earned</th><th>Fees waived</th><th>Owner</th></tr></thead>
     <tbody>{rows.map((r, i) => <tr key={r.s.label} className={r.s.demoted ? 'lb-demoted' : ''}>
       <td className="mono">{i + 1}</td>
-      <td><b>{r.s.label}</b>{r.s.demoted && <span className="bad-chip lb-chip">Demoted</span>}<small>fee cap {r.s.feeBps} bps · LP {r.s.poolFee / 10_000}%</small></td>
+      <td><b>{r.s.label}</b>{r.s.demoted && <span className="bad-chip lb-chip">Demoted</span>}{r.s.forkOf && <small>fork of {r.s.forkOf}</small>}<small>fee cap {r.s.feeBps} bps · LP {lpLabel(r.s)}</small></td>
       <td className="mono">{pct(r.win)}<small>{r.wins ?? 0} of {r.ex} fills</small></td>
       <td className={`mono ${r.up && r.up > 0 ? 'up' : r.up && r.up < 0 ? 'down' : ''}`}>{bps(r.up)}</td>
       <td className="mono">{Number(formatEther(r.s.volumeEth)).toFixed(4)} ETH</td>
