@@ -83,9 +83,9 @@ contract Send2TradeForkTest is Test {
         parentDns = names.parentDns();
         _registerParent();
         vm.startPrank(creator);
-        ethToUsdc = payable(names.createStrategy("eth-to-usdc", Sepolia.USDC, 3000, _recs("0.02", "30", "100", "0.1")));
+        ethToUsdc = payable(names.createStrategy("eth-to-usdc", Sepolia.USDC, 500, _recs("0.02", "30", "100", "0.1")));
         tightGuard = payable(names.createStrategy("tight-guard", Sepolia.USDC, 100, _recs("0.01", "10", "50", "0.1")));
-        fastLane = payable(names.createStrategy("fast-lane", Sepolia.USDC, 500, _recs("0.005", "5", "50", "0.1")));
+        fastLane = payable(names.createStrategy("fast-lane", Sepolia.USDC, 3000, _recs("0.005", "5", "50", "0.1")));
         vm.stopPrank();
         scout = new ScoutAgent(IENSv2RegistryLike(Sepolia.ENS_ETH_REGISTRY));
         vm.deal(user, 1 ether);
@@ -144,24 +144,69 @@ contract Send2TradeForkTest is Test {
 
     // ---------------------------------------------------------------- green
 
-    function test_green_plainTransferSwapsAndPaysNameOwner() public {
-        uint256 ownerBefore = creator.balance;
-        vm.expectEmit(true, false, false, false, ethToUsdc);
-        emit IStrategyRouter.Executed(user, 0.005 ether, 0, 0, 0);
+    function test_green_plainTransferSwapsOnUniswapV4() public {
+        StrategyRouter r = StrategyRouter(ethToUsdc);
+        uint256 bench = r.benchmarkOut(0.005 ether);
+        uint256 ownerBefore = _usdc(creator);
         _send(user, ethToUsdc, 0.005 ether);
-        assertGt(_usdc(user), 0, "sender got USDC");
-        assertEq(creator.balance - ownerBefore, 0.005 ether * 30 / 10_000, "fee to ENS name owner");
-        assertEq(StrategyRouter(ethToUsdc).executions(), 1);
+        uint256 got = _usdc(user);
+        uint256 fee = _usdc(creator) - ownerBefore;
+        assertGt(got, 0, "sender got USDC");
+        assertEq(r.executions(), 1);
+        assertEq(r.volumeOut(), got + fee, "gross output = sender + fee");
         assertEq(ethToUsdc.balance, 0, "router holds no ETH");
         assertEq(_usdc(ethToUsdc), 0, "router holds no USDC");
+        if (got + fee > bench) {
+            assertEq(r.wins(), 1);
+            assertEq(fee, r.performanceFee(got + fee, bench, 30), "fee = capped share of uplift");
+            assertGe(got, bench, "sender still beats the plain swap");
+        } else {
+            assertEq(fee, 0, "no uplift, no fee");
+            assertEq(r.wins(), 0);
+        }
+    }
+
+    function test_performanceFeeMath() public view {
+        StrategyRouter r = StrategyRouter(ethToUsdc);
+        assertEq(r.performanceFee(100, 100, 30), 0, "tie earns nothing");
+        assertEq(r.performanceFee(90, 100, 30), 0, "loss earns nothing");
+        assertEq(r.performanceFee(1_000_000, 999_000, 100), 500, "half the uplift");
+        assertEq(r.performanceFee(1_000_000, 900_000, 30), 3000, "capped by feeBps of output");
+    }
+
+    function test_feeWaivedWhenNotBeatingBenchmark() public {
+        // fast-lane trades on the benchmark pool itself, so price impact means it can never beat it.
+        StrategyRouter r = StrategyRouter(fastLane);
+        uint256 before = _usdc(creator);
+        vm.expectEmit(true, false, false, false, fastLane);
+        emit IStrategyRouter.FeeWaived(user, 0, 0);
+        _send(user, fastLane, 0.004 ether);
+        assertEq(_usdc(creator), before, "no fee");
+        assertEq(r.wins(), 0);
+        (uint256 ex,, int256 up,,) = r.scorecard();
+        assertEq(ex, 1);
+        assertLe(up, 0);
+    }
+
+    function test_demotedAfterFiveLosses() public {
+        StrategyRouter r = StrategyRouter(fastLane);
+        for (uint256 i; i < 5; i++) {
+            if (i == 4) {
+                vm.expectEmit(false, false, false, true, fastLane);
+                emit IStrategyRouter.Demoted(true, 5, 0);
+            }
+            _send(user, fastLane, 0.001 ether);
+        }
+        (,,,, bool d) = r.scorecard();
+        assertTrue(d, "win rate 0% after 5 runs");
+        assertEq(r.executions(), 5, "demoted strategies still execute");
     }
 
     function test_previewMatchesExecution() public {
-        (IStrategyRouter.Reason r, uint256 minOut, uint256 fee) = StrategyRouter(ethToUsdc).preview(user, 0.005 ether);
+        (IStrategyRouter.Reason r, uint256 minOut,) = StrategyRouter(ethToUsdc).preview(user, 0.005 ether);
         assertEq(uint8(r), uint8(IStrategyRouter.Reason.OK));
-        assertEq(fee, 0.005 ether * 30 / 10_000);
         _send(user, ethToUsdc, 0.005 ether);
-        assertGe(_usdc(user), minOut, "output respects the floor");
+        assertGe(StrategyRouter(ethToUsdc).volumeOut(), minOut, "output respects the floor");
     }
 
     function test_feeFollowsNameOwnership() public {
@@ -169,8 +214,10 @@ contract Send2TradeForkTest is Test {
         bytes32 n = names.nodeOf("eth-to-usdc");
         vm.prank(creator);
         names.transferName(n, buyer);
+        uint256 creatorBefore = _usdc(creator);
         _send(user, ethToUsdc, 0.005 ether);
-        assertEq(buyer.balance, 0.005 ether * 30 / 10_000, "new owner earns the fee");
+        assertEq(_usdc(creator), creatorBefore, "old owner earns nothing");
+        if (StrategyRouter(ethToUsdc).wins() == 1) assertGt(_usdc(buyer), 0, "new owner earns the fee");
     }
 
     // ---------------------------------------------------------------- red
@@ -266,7 +313,7 @@ contract Send2TradeForkTest is Test {
     }
 
     function test_slippageFloorRefundsWholeAmount() public {
-        // 0.30% pool, 1 bps cap: a 0.05 ETH swap moves the price further than that.
+        // 1 bps cap: a 0.08 ETH swap moves the price further than that, so it is refunded.
         _edit("eth-to-usdc", "s2t.maxSlippageBps", "1");
         _edit("eth-to-usdc", "s2t.maxEth", "0.09");
         uint256 before = user.balance;
