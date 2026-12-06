@@ -9,53 +9,54 @@
     "label": "send2trade",
     "node": "0x81f1dfaaec7165b09e810a09f842061c4471b9783a67ef4690c94a15e493c81f",
     "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
-    "resolver": "0x60d03151C4Afc6137c21F1dA650Cea8E81A2be65",
-    "registerTx": "0xcddf4c648deb985893252c97abbd186ee8a2fa56c2e37188761389e44b6d0697"
+    "resolver": "0xAd80F6cBD0cB1A4644a0Daad650D14eE8E06508a",
+    "registerTx": "0xcddf4c648deb985893252c97abbd186ee8a2fa56c2e37188761389e44b6d0697",
+    "setResolverTx": "0x88f2d63a8b7934fb2b4036ffee7ecef4b116ebcc5ecb993df2778eef452c20b0"
   },
   "contracts": {
     "routerImplementation": {
-      "address": "0xf6De9B44025012910c5f249F2615D7D8Ef40b2fC",
+      "address": "0x4A3Fc274EC5d13c1655098ea9794Df635C1C6388",
       "abi": "deployments/abi/StrategyRouter.json",
-      "tx": "0x2e06c2e11370b1e0791000e9f8bf9e32d8316f522f287de0009998619272e677"
+      "tx": "0x442e5e8872ec30c606d6fac8192acd1d175bb27c2838fc176a953f1de5b6bf85"
     },
     "names": {
-      "address": "0x60d03151C4Afc6137c21F1dA650Cea8E81A2be65",
+      "address": "0xAd80F6cBD0cB1A4644a0Daad650D14eE8E06508a",
       "abi": "deployments/abi/Send2TradeNames.json",
-      "tx": "0x6a93b9822f7ace61e42db38340ca0f8dc4300954cb52bd351bf10d9478a097bb",
-      "note": "resolver for send2trade.eth + subname registry + router clone factory"
+      "tx": "0x9c07be4b616357ce6a58da19040a316b9a27a2bfa4c5ca14ff8427b23d4666c9",
+      "note": "resolver for send2trade.eth + subname registry + router clone factory + forkStrategy"
     },
     "scoutAgent": {
-      "address": "0x1cEc667423422CDeE96eEb6a3FFCD956D7EC9D56",
+      "address": "0x3ec465108893c49b235d7ec56327B67e1aBf1be8",
       "abi": "deployments/abi/ScoutAgent.json",
-      "tx": "0xd85909d403ea7ebfad4f60a2cffac1441f18ff6b5a4915e4ac9b2ea156a3e6b1"
+      "tx": "0x8a6359f16e61dae773b223fca2c0a42c1cc4576c895a1e69cca666a81e2b7d5a"
     }
   },
   "strategies": [
     {
       "name": "eth-to-usdc.send2trade.eth",
       "label": "eth-to-usdc",
-      "router": "0xd164B9397e18692eE528a13Ac928bF17a138b43f",
+      "router": "0x10005De45008eD784810245715dDF004F39DD93E",
       "node": "0x3de0fd6212764781937f34ba3ed923599d69824f8d7bbdea6a8cf57a6d693335",
-      "poolFee": 500,
-      "createTx": "0xaae1ef7964213152345896ab97c13aa58907f085fbb26e9f4e757428e070825e",
+      "poolFee": 0,
+      "createTx": "0xd3836acf6b625723e33c98ee8c5b45556358082ed4696c36fad1f3d2ad2246fd",
       "abi": "deployments/abi/StrategyRouter.json"
     },
     {
       "name": "tight-guard.send2trade.eth",
       "label": "tight-guard",
-      "router": "0xD2F826EA68721E72288ea928Abc6A2Af9C98811a",
+      "router": "0x5B1b2299D357A11c4A64aF4FDFCF6d65E3633CC7",
       "node": "0x115d07f3d618495919469c2148fc7fc4d6c9d26a856b6c022b8a89f700ca4405",
       "poolFee": 100,
-      "createTx": "0x7a175ee8340f61162c04f9e7a82929693f7b8d62ee25f79a9bf312728a845ac0",
+      "createTx": "0xd7ba2ef6b89f63010011cc5a4770d6927d46101ad67eb552800e583041e8eaee",
       "abi": "deployments/abi/StrategyRouter.json"
     },
     {
       "name": "fast-lane.send2trade.eth",
       "label": "fast-lane",
-      "router": "0xe687d751c3F2C5c2eB76DAd9d869F14B810aCd57",
+      "router": "0xD09BbF6BCA9295f6D94A40957Bdc7Af862C7C135",
       "node": "0xd4965bccecfbf574258507407f83e751780eccd1dc7fbeeba73369fc0aba82f0",
       "poolFee": 3000,
-      "createTx": "0xb651ddd44d114e6650bf46e2e719a3c38114e42359a517e060d0288d0c5677bb",
+      "createTx": "0x15c31feb18e8b01528d66df67a1ae72deabb84173e9509e4314663c67121437a",
       "abi": "deployments/abi/StrategyRouter.json"
     }
   ],
@@ -107,5 +108,15 @@
       "s2t.count"
     ]
   },
-  "recordEditing": "names.setText(node, key, value) from the subname owner (Send2TradeNames is the resolver; standard ENS-app editing of a custom resolver is not verified)"
+  "recordEditing": "Owners edit records with a plain call: Send2TradeNames.setText(bytes32 node, string key, string value) or setTexts(bytes32 node, (string,string)[] records), msg.sender must be ownerOfNode(node). The official ENS app editor is NOT verified to write to this custom resolver on ENSv2 Sepolia: use the web 'Edit policy' panel (which calls setText) for the live edit in the film.",
+  "version": "v3b (forks + best-tier routing)",
+  "poolFeeNote": "poolFee 0 = best tier: the router quotes the 0.01/0.05/0.30/1% v4 pools at execution and swaps on the best (event TierChosen)",
+  "forkRoyaltyBps": 2000,
+  "superseded": [
+    {
+      "version": "v3a",
+      "manifest": "deployments/superseded/sepolia-v3a.json",
+      "note": "first deployment; its routers now fail closed because send2trade.eth points at the v3b resolver"
+    }
+  ]
 }

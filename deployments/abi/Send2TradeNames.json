@@ -130,6 +130,45 @@
  },
  {
   "type": "function",
+  "name": "forkStrategy",
+  "inputs": [
+   {
+    "name": "parentLabel_",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "label",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "maxEth",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "feeBps",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "maxSlippageBps",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "router",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "labelCount",
   "inputs": [],
   "outputs": [
@@ -266,6 +305,44 @@
   "type": "function",
   "name": "parentNode",
   "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "parentOf",
+  "inputs": [
+   {
+    "name": "node",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "parent",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "parentOfNode",
+  "inputs": [
+   {
+    "name": "node",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
   "outputs": [
    {
     "name": "",
@@ -516,6 +593,43 @@
  },
  {
   "type": "event",
+  "name": "StrategyForked",
+  "inputs": [
+   {
+    "name": "label",
+    "type": "string",
+    "indexed": false,
+    "internalType": "string"
+   },
+   {
+    "name": "node",
+    "type": "bytes32",
+    "indexed": true,
+    "internalType": "bytes32"
+   },
+   {
+    "name": "parentNode",
+    "type": "bytes32",
+    "indexed": true,
+    "internalType": "bytes32"
+   },
+   {
+    "name": "router",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   },
+   {
+    "name": "owner",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "TextChanged",
   "inputs": [
    {
@@ -549,6 +663,17 @@
   "type": "error",
   "name": "BadLabel",
   "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadOverride",
+  "inputs": [
+   {
+    "name": "key",
+    "type": "string",
+    "internalType": "string"
+   }
+  ]
  },
  {
   "type": "error",
