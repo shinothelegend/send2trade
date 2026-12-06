@@ -16,8 +16,9 @@ interface IExtendedResolver {
 /// @notice An on-chain agent that calls other agents by name. Given only a parent label
 /// ("send2trade" for send2trade.eth) it finds the resolver through the ENSv2 .eth registry,
 /// reads the strategy list from ENS, resolves each strategy name to its router, asks each
-/// router for a preview() of this amount, skips the ones that would reject it, picks the one
-/// with the best guaranteed output (net of fee), and pays it with a plain ETH transfer.
+/// router for a preview() of this amount, skips the ones that would reject it, ranks demoted
+/// strategies last, picks the best guaranteed output net of the performance fee, and pays it
+/// with a plain ETH transfer.
 /// Output tokens (or a refund) are forwarded to the caller in the same transaction.
 contract ScoutAgent {
     IENSv2RegistryLike public immutable ethRegistry;
@@ -66,6 +67,7 @@ contract ScoutAgent {
         bytes memory parent = abi.encodePacked(uint8(bytes(parentLabel).length), parentLabel, uint8(3), "eth", uint8(0));
         bytes memory lb = bytes(abi.decode(r.resolve(parent, abi.encodeWithSelector(0x59d1d43c, bytes32(0), "s2t.strategies")), (string)));
         uint256 start;
+        bool bestDemoted;
         for (uint256 i; i <= lb.length; i++) {
             if (i != lb.length && lb[i] != ",") continue;
             bytes memory label = new bytes(i - start);
@@ -75,12 +77,17 @@ contract ScoutAgent {
             bytes memory name = abi.encodePacked(uint8(label.length), label, parent);
             address router = abi.decode(r.resolve(name, abi.encodeWithSelector(0x3b3b57de, bytes32(0))), (address));
             if (router == address(0)) continue;
-            (IStrategyRouter.Reason reason, uint256 minOut,) = IStrategyRouter(payable(router)).preview(address(this), amount);
+            (IStrategyRouter.Reason reason, uint256 minOut, uint256 fee) =
+                IStrategyRouter(payable(router)).preview(address(this), amount);
             if (reason != IStrategyRouter.Reason.OK) continue;
-            if (minOut > bestMinOut || best == address(0)) {
+            (,,,, bool demoted) = IStrategyRouter(payable(router)).scorecard();
+            uint256 net = minOut > fee ? minOut - fee : 0;
+            // Demoted strategies (win rate < 40% after 5 runs) rank below every healthy one.
+            if (best == address(0) || (bestDemoted && !demoted) || (bestDemoted == demoted && net > bestMinOut)) {
                 best = router;
                 bestLabel = string(label);
-                bestMinOut = minOut;
+                bestMinOut = net;
+                bestDemoted = demoted;
             }
         }
         if (best == address(0)) revert NoStrategyFits();
