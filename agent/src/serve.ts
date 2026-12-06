@@ -29,7 +29,8 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && (req.url === '/create' || req.url === '/api/agent/create')) {
       if (running) return send(409, { error: 'an agent run is already in progress' });
       let raw = ''; for await (const ch of req) raw += ch;
-      const prompt = String((raw ? JSON.parse(raw) : {}).prompt ?? '');
+      const body = raw ? JSON.parse(raw) : {};
+      const prompt = String(body.prompt ?? body.request ?? ''); // the web page sends {request}
       if (!prompt.trim()) return send(400, { error: 'prompt is required' });
       running = true;
       try {
