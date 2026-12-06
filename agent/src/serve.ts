@@ -3,7 +3,7 @@
 //   pnpm --dir agent serve      (web dev server proxies /api/agent here)
 // POST /api/agent/run {eth?, request?, llm?, live?}  -> runs src/cli.ts (dry unless live:true), returns its output + proof
 // GET  /api/agent/runs                                -> every client-agent docs/proof/agent-*.json, newest first
-// POST /create {prompt} (alias /api/agent/create)       -> Haiku turns the request into params, forks + sets ENS records, returns {name, records, txs} or {refused}
+// POST /create {prompt} (alias /api/agent/create)       -> Haiku turns the request into params, forks + sets ENS records, 200 {name, records, txHash, txs} | 400 {error}
 // GET  /api/agent/creates                             -> every docs/proof/agent-create-*.json, newest first
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -38,8 +38,9 @@ const server = createServer(async (req, res) => {
         const r = await createByChat(client, wallet, loadDeployment(), prompt);
         const file = `agent-create-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
         writeFileSync(join(proofDir, file), JSON.stringify({ kind: 'create-by-chat', chainId: 11155111, at: new Date().toISOString(), ...r }, null, 2) + '\n');
-        return send(r.ok ? 200 : 422, { ...r, proof: file });
-      } finally { running = false; }
+        if (!r.ok) return send(400, { error: r.refused, ...r, proof: file });
+        return send(200, { ...r, txHash: r.txs.fork, proof: file });
+      } catch (e) { return send(400, { error: (e as Error).message }); } finally { running = false; }
     }
     if (req.method === 'POST' && req.url === '/api/agent/run') {
       if (running) return send(409, { error: 'an agent run is already in progress' });
