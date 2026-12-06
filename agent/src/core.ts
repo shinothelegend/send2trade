@@ -11,7 +11,17 @@ import { routerAbi as routerAbiTyped, namesAbi } from './abi.js';
 
 /** The router ABI from the Foundry build. Kept loosely typed so newer router builds (extra
  *  events such as FeeWaived / Demoted, a scorecard() view) work without code changes. */
-export const routerAbi = routerAbiTyped as unknown as Abi;
+const forkExtras = parseAbi(['event ForkRoyalty(address indexed parentOwner, bytes32 indexed parentNode, uint256 amount)']);
+export const routerAbi = [
+  ...(routerAbiTyped as unknown as Abi),
+  ...forkExtras.filter((e) => !(routerAbiTyped as unknown as any[]).some((x) => x.type === 'event' && x.name === e.name)),
+] as Abi;
+/** Fork factory on Send2TradeNames (src/Send2TradeNames.sol forkStrategy); used until the deployed ABI includes it. */
+export const forkAbi = parseAbi([
+  'function forkStrategy(string parentLabel_, string label, string maxEth, string feeBps, string maxSlippageBps) returns (address router)',
+  'function parentOfNode(bytes32 node) view returns (bytes32)',
+  'event StrategyForked(string label, bytes32 indexed node, bytes32 indexed parentNode, address router, address indexed owner)',
+]);
 export { namesAbi };
 export const CHAIN = sepolia;
 export const EXPLORER = 'https://sepolia.etherscan.io';
@@ -153,7 +163,7 @@ export async function primaryName(client: PublicClient, address: Address): Promi
 /** Policy records the router reads on-chain, plus display / track-record keys. */
 export const STRATEGY_KEYS = [
   'description', 's2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.tokenOut', 's2t.paused',
-  's2t.owner', 's2t.executions', 's2t.rejections', 's2t.volumeEthWei', 's2t.volumeOut',
+  's2t.owner', 's2t.executions', 's2t.rejections', 's2t.volumeEthWei', 's2t.volumeOut', 's2t.forkOf',
 ] as const;
 export const POLICY_KEYS = ['s2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.paused'];
 
@@ -174,6 +184,7 @@ export type Strategy = {
   owner: Address | null; ownerIsContract: boolean; trust: 'creator' | 'guarded' | 'unknown';
   tokenOut: Address; symbolOut: string; poolFee: number; pool: Hex;
   executions: number; rejections: number; volumeEth: bigint; volumeOut: bigint;
+  forkOf: string | null; // parent strategy name if this one is a fork
   demoted: boolean | null; // null = this router build has no demotion flag
   score: OnchainScore | null; // null = this router build has no scorecard()
   spotOutPerEth: number | null; // USDC per 1 ETH at the pool's current price
@@ -227,7 +238,7 @@ export async function inspect(client: PublicClient, dep: Deployment, labelOrName
   let spotOutPerEth: number | null = null;
   try {
     const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [pool] });
-    spotOutPerEth = Number(spotOut(10n ** 18n, sqrtP)) / 1e6;
+    if (sqrtP > 0n) spotOutPerEth = Number(spotOut(10n ** 18n, sqrtP)) / 1e6; // poolFee 0 = best tier at execution: no single pool
   } catch { /* leave null */ }
   return {
     label, name, address: router, resolver: r.resolver, records: t,
@@ -240,6 +251,7 @@ export async function inspect(client: PublicClient, dep: Deployment, labelOrName
     tokenOut, symbolOut: t['s2t.tokenOut'] || 'USDC', poolFee: Number(poolFee), pool,
     executions: Number(t['s2t.executions'] || 0), rejections: Number(t['s2t.rejections'] || 0),
     volumeEth: big(t['s2t.volumeEthWei']), volumeOut: big(t['s2t.volumeOut']),
+    forkOf: t['s2t.forkOf'] || null,
     demoted, score, spotOutPerEth,
   };
 }
@@ -270,8 +282,12 @@ export async function preview(client: PublicClient, dep: Deployment, s: Strategy
   let expectedOut: bigint | null = null;
   try {
     const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [s.pool] });
-    expectedOut = (spotOut(ethIn, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n - fee;
+    if (sqrtP > 0n) { const e = (spotOut(ethIn, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n - fee; expectedOut = e > 0n ? e : 0n; }
   } catch { /* leave null */ }
+  // Best-tier routers (poolFee 0) pick the pool at execution; back the estimate out of the router's own floor.
+  if (expectedOut === null && minOut > 0n && s.slippageBps !== null && s.slippageBps < 10_000) {
+    const e = (minOut * 10_000n) / BigInt(10_000 - s.slippageBps) - fee; expectedOut = e > 0n ? e : 0n;
+  }
   let gasOk: boolean | null = null, gasError: string | undefined;
   if (sender) {
     try { await client.estimateGas({ account: sender, to: s.address, value: ethIn }); gasOk = true; }
@@ -288,7 +304,7 @@ export type Fill = {
   sender: Address; ethIn: bigint; fee: bigint /* tokenOut units, taken from amountOut */; amountOut: bigint /* gross swap output */;
   oracleOut: bigint | null; benchmarkOut: bigint | null;
   reason: Reason | null;
-  feeWaived: boolean; demotedHere: boolean; refundEscrowed: boolean;
+  feeWaived: boolean; demotedHere: boolean; refundEscrowed: boolean; royalty: bigint; // royalty: USDC paid to the parent strategy's owner (forks)
   txHash: Hex; blockNumber: bigint; logIndex: number;
 };
 
@@ -302,7 +318,7 @@ export function foldLogs(logs: Log[]): Fill[] {
     const router = getAddress(log.address);
     const key = `${log.transactionHash}:${router}`;
     const a = ev.args ?? {};
-    const base = { router, txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0, feeWaived: false, demotedHere: false, refundEscrowed: false };
+    const base = { router, txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0, feeWaived: false, demotedHere: false, refundEscrowed: false, royalty: 0n };
     if (ev.eventName === 'Executed') {
       byKey.set(key, { ...base, kind: 'executed', sender: a.sender, ethIn: a.ethIn, fee: a.fee, amountOut: a.amountOut, oracleOut: a.oracleOut ?? null, benchmarkOut: a.benchmarkOut ?? a.benchmark ?? null, reason: 'OK' });
     } else if (ev.eventName === 'Rejected') {
@@ -315,6 +331,7 @@ export function foldLogs(logs: Log[]): Fill[] {
     if (s.name === 'FeeWaived') { f.feeWaived = true; if (f.benchmarkOut === null) f.benchmarkOut = s.args.benchmark ?? s.args.benchmarkOut ?? null; }
     if (s.name === 'Demoted') f.demotedHere = true;
     if (s.name === 'RefundEscrowed') f.refundEscrowed = true;
+    if (s.name === 'ForkRoyalty') f.royalty += BigInt(s.args.amount ?? 0n);
   }
   return [...byKey.values()];
 }
@@ -420,6 +437,34 @@ export async function writePolicy(client: PublicClient, wallet: WalletClient, de
   if (rcpt.status !== 'success') throw new Error(`setTexts reverted (tx ${txHash})`);
   const back = await readName(client, s.name, entries.map(([k]) => k), dep.ensRegistry);
   return { txHash, blockNumber: rcpt.blockNumber, readBack: back.text };
+}
+
+// ---------------------------------------------------------------- fork
+
+export type ForkOverrides = { maxEth?: string; feeBps?: string; maxSlippageBps?: string };
+
+/** Forks a strategy into `<newLabel>.<parent>.eth` owned by the caller (empty override = copy the parent's record).
+ *  The fork's router pays 20% of any performance fee it earns to the parent strategy's owner. */
+export async function forkStrategy(client: PublicClient, wallet: WalletClient, dep: Deployment, parent: Strategy, newLabel: string, o: ForkOverrides = {}) {
+  const account = wallet.account;
+  if (!account) throw new Error('wallet has no account');
+  if (!/^[a-z0-9-]{1,63}$/.test(newLabel)) throw new Error('label: lowercase letters, digits and dashes only');
+  for (const [k, v] of [['s2t.maxEth', o.maxEth], ['s2t.feeBps', o.feeBps], ['s2t.maxSlippageBps', o.maxSlippageBps]] as const) {
+    if (v && v.trim()) { const e = validatePolicy(k, v); if (e) throw new Error(`${k}: ${e}`); }
+  }
+  const args = [parent.label, newLabel, o.maxEth?.trim() ?? '', o.feeBps?.trim() ?? '', o.maxSlippageBps?.trim() ?? ''] as const;
+  try {
+    await client.simulateContract({ account, address: parent.resolver, abi: forkAbi, functionName: 'forkStrategy', args });
+  } catch (e: any) {
+    const msg = e?.shortMessage || e?.message || String(e);
+    if (/LabelTaken/.test(msg)) throw new Error(`${newLabel}.${dep.parent} is taken`);
+    throw new Error(`fork would fail: ${msg.split('\n')[0]} (the deployed resolver may predate the fork factory)`);
+  }
+  const txHash = await wallet.writeContract({ account, chain: sepolia, address: parent.resolver, abi: forkAbi, functionName: 'forkStrategy', args });
+  const rcpt = await client.waitForTransactionReceipt({ hash: txHash, timeout: 180_000 });
+  if (rcpt.status !== 'success') throw new Error(`forkStrategy reverted (tx ${txHash})`);
+  const child = await inspect(client, dep, newLabel);
+  return { txHash, blockNumber: rcpt.blockNumber, strategy: child };
 }
 
 // ---------------------------------------------------------------- client-agent selection

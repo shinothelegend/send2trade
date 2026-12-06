@@ -45,6 +45,19 @@ export const routerAbi = [
  },
  {
   "type": "function",
+  "name": "AUTO_TIER",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint24",
+    "internalType": "uint24"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "BENCHMARK_POOL_FEE",
   "inputs": [],
   "outputs": [
@@ -85,6 +98,19 @@ export const routerAbi = [
  {
   "type": "function",
   "name": "DEMOTE_WIN_RATE_PCT",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "FORK_ROYALTY_BPS",
   "inputs": [],
   "outputs": [
    {
@@ -160,6 +186,57 @@ export const routerAbi = [
   "outputs": [
    {
     "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "bestPool",
+  "inputs": [
+   {
+    "name": "ethIn",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "best",
+    "type": "tuple",
+    "internalType": "struct PoolKey",
+    "components": [
+     {
+      "name": "currency0",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "currency1",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "fee",
+      "type": "uint24",
+      "internalType": "uint24"
+     },
+     {
+      "name": "tickSpacing",
+      "type": "int24",
+      "internalType": "int24"
+     },
+     {
+      "name": "hooks",
+      "type": "address",
+      "internalType": "address"
+     }
+    ]
+   },
+   {
+    "name": "bestOut",
     "type": "uint256",
     "internalType": "uint256"
    }
@@ -447,6 +524,16 @@ export const routerAbi = [
       "name": "owner",
       "type": "address",
       "internalType": "address"
+     },
+     {
+      "name": "parentOwner",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "parentNode",
+      "type": "bytes32",
+      "internalType": "bytes32"
      }
     ]
    }
@@ -560,6 +647,57 @@ export const routerAbi = [
    },
    {
     "name": "fee",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "quoteInRange",
+  "inputs": [
+   {
+    "name": "key",
+    "type": "tuple",
+    "internalType": "struct PoolKey",
+    "components": [
+     {
+      "name": "currency0",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "currency1",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "fee",
+      "type": "uint24",
+      "internalType": "uint24"
+     },
+     {
+      "name": "tickSpacing",
+      "type": "int24",
+      "internalType": "int24"
+     },
+     {
+      "name": "hooks",
+      "type": "address",
+      "internalType": "address"
+     }
+    ]
+   },
+   {
+    "name": "ethIn",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
     "type": "uint256",
     "internalType": "uint256"
    }
@@ -855,6 +993,31 @@ export const routerAbi = [
  },
  {
   "type": "event",
+  "name": "ForkRoyalty",
+  "inputs": [
+   {
+    "name": "parentOwner",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "parentNode",
+    "type": "bytes32",
+    "indexed": true,
+    "internalType": "bytes32"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "RefundEscrowed",
   "inputs": [
    {
@@ -893,6 +1056,25 @@ export const routerAbi = [
     "type": "uint8",
     "indexed": false,
     "internalType": "enum IStrategyRouter.Reason"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "TierChosen",
+  "inputs": [
+   {
+    "name": "poolFee",
+    "type": "uint24",
+    "indexed": false,
+    "internalType": "uint24"
+   },
+   {
+    "name": "quotedOut",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
    }
   ],
   "anonymous": false
@@ -1055,6 +1237,45 @@ export const namesAbi = [
  },
  {
   "type": "function",
+  "name": "forkStrategy",
+  "inputs": [
+   {
+    "name": "parentLabel_",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "label",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "maxEth",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "feeBps",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "maxSlippageBps",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "router",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "labelCount",
   "inputs": [],
   "outputs": [
@@ -1191,6 +1412,44 @@ export const namesAbi = [
   "type": "function",
   "name": "parentNode",
   "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "parentOf",
+  "inputs": [
+   {
+    "name": "node",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "parent",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "parentOfNode",
+  "inputs": [
+   {
+    "name": "node",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
   "outputs": [
    {
     "name": "",
@@ -1441,6 +1700,43 @@ export const namesAbi = [
  },
  {
   "type": "event",
+  "name": "StrategyForked",
+  "inputs": [
+   {
+    "name": "label",
+    "type": "string",
+    "indexed": false,
+    "internalType": "string"
+   },
+   {
+    "name": "node",
+    "type": "bytes32",
+    "indexed": true,
+    "internalType": "bytes32"
+   },
+   {
+    "name": "parentNode",
+    "type": "bytes32",
+    "indexed": true,
+    "internalType": "bytes32"
+   },
+   {
+    "name": "router",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   },
+   {
+    "name": "owner",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "TextChanged",
   "inputs": [
    {
@@ -1474,6 +1770,17 @@ export const namesAbi = [
   "type": "error",
   "name": "BadLabel",
   "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadOverride",
+  "inputs": [
+   {
+    "name": "key",
+    "type": "string",
+    "internalType": "string"
+   }
+  ]
  },
  {
   "type": "error",

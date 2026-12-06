@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { formatEther, formatUnits, parseEther, type Address } from 'viem';
 import { z } from 'zod';
 import {
-  execute, history, inspect, startBlock, listStrategies, preview, qualityBps, scorecard, upliftBps, txUrl, addrUrl, eip681,
+  execute, forkStrategy, history, inspect, startBlock, listStrategies, preview, qualityBps, scorecard, upliftBps, txUrl, addrUrl, eip681,
   type Strategy,
 } from './core.js';
 import { clients, loadDeployment, testnetWallet } from './node.js';
@@ -25,7 +25,7 @@ function card(s: Strategy) {
     feeCapBps: s.feeBps, performanceFee: 'zero unless the fill beats a plain 0.30% Uniswap swap; then up to half the uplift, capped at feeCapBps of output (USDC)', maxSlippageBps: s.slippageBps, uniswapPoolFeePct: s.poolFee / 10_000,
     tokenOut: s.symbolOut, tokenOutAddress: s.tokenOut, paused: s.paused, policyReadableOnchain: s.policyReadable,
     owner: s.owner, trust: s.trust === 'guarded' ? 'guarded (contract-owned name)' : s.trust === 'creator' ? 'creator-controlled (EOA can edit ENS policy instantly)' : 'unknown',
-    demoted: s.demoted,
+    demoted: s.demoted, forkOf: s.forkOf,
     vsPlainSwap: s.score ? { executions: s.score.executions, wins: s.score.wins, winRate: s.score.winRate, avgUpliftBps: s.score.avgUpliftBps, rejected: s.score.rejected } : 'this router build has no scorecard()',
     trackRecord: { executions: s.executions, rejections: s.rejections, volumeEth: formatEther(s.volumeEth) },
     spotUsdcPerEth: s.spotOutPerEth,
@@ -106,6 +106,25 @@ server.registerTool('execute', {
       usdcOut: f?.kind === 'executed' ? usdc(f.amountOut) : undefined, oracleUsdc: usdc(f?.oracleOut ?? null) ?? undefined, plainSwapUsdc: usdc(f?.benchmarkOut ?? null) ?? undefined,
       fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
     });
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('fork', {
+  title: 'Fork a strategy',
+  description: "Forks a strategy into <newLabel>.<parent>.eth owned by the agent's Sepolia key, copying its ENS policy records with optional overrides (empty = copy; hard caps apply). The fork pays 20% of any performance fee it earns to the parent strategy's owner.",
+  inputSchema: {
+    name: z.string().describe('parent strategy label or full ENS name'),
+    newLabel: z.string().describe('new subname label, lowercase letters, digits, dashes'),
+    overrides: z.object({ maxEth: z.string().optional(), feeBps: z.string().optional(), maxSlippageBps: z.string().optional() }).optional(),
+  },
+}, async ({ name, newLabel, overrides }) => {
+  try {
+    const dep = loadDeployment(); const { client } = clients();
+    const { wallet, env, account } = await testnetWallet(client);
+    if (!env.allowExecute) throw new Error('writes disabled (S2T_ALLOW_EXECUTE=0)');
+    const parent = await inspect(client, dep, name);
+    const r = await forkStrategy(client, wallet, dep, parent, newLabel, overrides ?? {});
+    return ok({ forkedFrom: parent.name, name: r.strategy.name, router: r.strategy.address, owner: account.address, txHash: r.txHash, explorer: txUrl(r.txHash), records: r.strategy.records });
   } catch (e) { return fail(e); }
 });
 
