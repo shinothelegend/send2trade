@@ -40,8 +40,8 @@ contract Deploy is Script {
         );
         Send2TradeNames names = new Send2TradeNames(address(impl), parent);
         address a = names.createStrategy(
-            "eth-to-usdc", Sepolia.USDC, 500,
-            recs("0.02", "30", "100", "0.1", "ETH to USDC routed to the Uniswap v4 0.05% pool, which beats the default 0.30% pool. Paid only from the uplift. Up to 0.02 ETH.")
+            "eth-to-usdc", Sepolia.USDC, 0,
+            recs("0.02", "30", "100", "0.1", "Best-tier ETH to USDC: quotes every Uniswap v4 fee tier at execution and swaps on the best one. Paid only when it beats the default 0.30% pool. Up to 0.02 ETH.")
         );
         address b = names.createStrategy(
             "tight-guard", Sepolia.USDC, 100,
