@@ -14,6 +14,9 @@ What we used: Uniswap **v4 on Sepolia**: `PoolManager` (`unlock` + `unlockCallba
 3. **No on-chain quoter path we could call cheaply inside the same transaction** for the benchmark; we approximated "a plain swap" as spot × (1 − fee tier) from `StateView`, which ignores price impact. An on-chain, view-callable quote helper for small sizes would make "beat the plain swap" comparisons exact.
 4. **PoolKey/currency ordering and native ETH as `address(0)`** are easy to get wrong the first time; a short "native ETH in, ERC-20 out" recipe in the v4 docs (with the settle/take order for each side) would help.
 5. **Thin testnet liquidity moves the price between two transactions**, which made one of our strategies win one fill and lose the next. That's honest data for our scorecard, but a stable demo pool would make demos more repeatable.
+6. **Partial fills on price limit.** With `sqrtPriceLimitX96` a v4 swap silently fills partially instead of reverting. That is documented, but a fill-or-kill flag (or a clearer callout in the swap guide) would help contracts that must be all-or-nothing; we check `amount0 == amountIn` ourselves.
+7. **Minimal interfaces.** We wrote our own ~40-line interface file instead of pulling v4-core/v4-periphery because of disk and time; a tiny official "interfaces-only" package would be welcome.
+8. **Gas on Sepolia (not a Uniswap issue).** Forge's local simulation underestimated contract-creation gas on Sepolia badly (our router implementation used 15.8M gas on-chain); the first broadcasts ran out of gas until we let the node estimate (`--skip-simulation`). Worth a note in testnet deploy guides.
 
 ## Requests
 - Per-chain known-pools registry (PoolKey, hooks, liquidity) in the docs or an API.
