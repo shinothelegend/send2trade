@@ -19,7 +19,7 @@ const T = {
   [k("GuaranteePaid(address,uint256,uint256)")]: ["GuaranteePaid", ["shortfall", "paid"]],
   [k("Bonded(address,uint256,uint256)")]: ["Bonded", ["amount", "bondBalance"]],
 };
-const R = ["OK", "PAUSED", "OVER_MAX_ETH", "DAILY_CAP", "ORACLE_STALE", "SLIPPAGE_OR_SWAP_FAIL", "POLICY_UNREADABLE"];
+const R = ["OK", "PAUSED", "OVER_MAX_ETH", "DAILY_CAP", "ORACLE_STALE", "SLIPPAGE_OR_SWAP_FAIL", "POLICY_UNREADABLE", "LIMIT_NOT_MET"];
 const events = [];
 for (const l of rc.logs) {
   const t = T[l.topics[0]];
