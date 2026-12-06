@@ -12,6 +12,10 @@ const T = {
   [k("FeeEscrowed(address,uint256)")]: ["FeeEscrowed", ["amount"]],
   [k("TextChanged(bytes32,string,string,string)")]: ["TextChanged", []],
   [k("Routed(address,string,address,uint256,uint256,uint256)")]: ["Routed", []],
+  [k("ForkRoyalty(address,bytes32,uint256)")]: ["ForkRoyalty", ["amount"]],
+  [k("TierChosen(uint24,uint256)")]: ["TierChosen", ["poolFee", "quotedOut"]],
+  [k("StrategyForked(string,bytes32,bytes32,address,address)")]: ["StrategyForked", []],
+  [k("NameTransferred(bytes32,address,address)")]: ["NameTransferred", []],
 };
 const R = ["OK", "PAUSED", "OVER_MAX_ETH", "DAILY_CAP", "ORACLE_STALE", "SLIPPAGE_OR_SWAP_FAIL", "POLICY_UNREADABLE"];
 const events = [];
