@@ -62,6 +62,7 @@ const RED_ETH = get('RED_ETH', '0.02');
 const OLD_MAX_ETH = get('OLD_MAX_ETH', '0.01');
 const NEW_MAX_ETH = get('NEW_MAX_ETH', '0.03');
 const AGENT_ETH = get('AGENT_ETH', '0.008');
+const FORK_LABEL = get('FORK_LABEL', 'eth-to-usdc-film');
 const AGENT_MODE = get('AGENT_MODE', 'llm');
 const AGENT_DRY = get('AGENT_DRY', '0') === '1'; // smoke test: the agent stops before execute
 const EDIT_MODE = get('S2T_EDIT_MODE', 'app');
@@ -97,7 +98,7 @@ const routerAbi = parseAbi([
   'function scorecard() view returns (uint256 executions, uint256 wins, int256 upliftBpsSum, uint256 rejections, bool demoted)',
 ]);
 
-const POLICY_SELECTORS = ['function setText(bytes32,string,string)', 'function setTexts(bytes32,(string,string)[])'].map((f) => toFunctionSelector(f).toLowerCase());
+const POLICY_SELECTORS = ['function setText(bytes32,string,string)', 'function setTexts(bytes32,(string,string)[])', 'function forkStrategy(string,string,string,string,string)'].map((f) => toFunctionSelector(f).toLowerCase());
 const MAX_SEND = parseEther(get('FILM_MAX_SEND_ETH', '0.025')); // film wallet refuses anything larger
 const sentTxs = [];
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -244,20 +245,20 @@ async function connect(page) {
 /** Fill the ticket and send through the injected wallet; returns the status line text. */
 async function sendFromTicket(page, label, eth, { preflight = true } = {}) {
   await connect(page);
-  const select = page.getByLabel('Strategy');
+  const select = page.locator('aside.form').getByLabel('Strategy');
   await glide(page, select, { click: false });
   await select.selectOption(label);
   await sleep(600);
-  const amt = page.getByLabel('ETH amount');
+  const amt = page.locator('aside.form').getByLabel('ETH amount');
   await glide(page, amt);
   await amt.fill('');
   await amt.pressSequentially(eth, { delay: 110 });
   await sleep(900);
   if (preflight) {
-    await glide(page, page.getByRole('button', { name: /Pre-flight/ }));
+    await glide(page, page.locator('aside.form').getByRole('button', { name: /Pre-flight/ }));
     await sleep(4500);
   }
-  await glide(page, page.getByRole('button', { name: new RegExp(`^Send .*ETH to`) }));
+  await glide(page, page.locator('aside.form').getByRole('button', { name: new RegExp(`^Send .*ETH to`) }));
   await sleep(600); // send() clears the old status line synchronously
   await page.waitForFunction(() => {
     const st = document.querySelector('aside.form [role=status]');
@@ -415,6 +416,7 @@ const SHOTS = {
     log(`  tight-guard s2t.maxEth on-chain: ${before}`);
     const t = await newTake('s05-live-edit');
     const page = await openApp(t.ctx);
+    await connect(page);
     const c = card(page, 'tight-guard');
     await glide(page, c.getByRole('button', { name: 'ENS records' }));
     await glide(page, c.locator('table.rec tr', { hasText: 's2t.maxEth' }).locator('th').first(), { click: false });
@@ -432,7 +434,8 @@ const SHOTS = {
       await sleep(900);
       const n = sentTxs.length;
       await glide(page, c.getByRole('button', { name: /^Write \d+ record/ }));
-      await c.getByText(/read back from ENS/).waitFor({ timeout: 180_000 }).catch(() => fail('no read-back shown within 180 s after Write'));
+      await Promise.race([c.getByText(/read back from ENS/).waitFor({ timeout: 180_000 }), c.locator('[role=alert]').waitFor({ timeout: 180_000 })]).catch(() => {});
+      if (!(await c.getByText(/read back from ENS/).count())) { await page.screenshot({ path: join(OUT, 's05-fail.png') }); fail(`no read-back after Write; alert: ${await c.locator('[role=alert]').innerText().catch(() => 'none')}`); }
       editHash = sentTxs[n]?.hash ?? null;
       if (editHash) sentTxs[n].what = `setTexts s2t.maxEth=${NEW_MAX_ETH} (web app)`;
       await glide(page, c.locator('.readback'), { click: false });
@@ -471,22 +474,75 @@ const SHOTS = {
     return t.done({ ui: text, editTx: editHash, maxEthBefore: before, maxEthAfter: await maxEthOf('tight-guard') });
   },
 
-  // AI agent over MCP: discovers strategies by ENS, skips the ones that can't take it, pays the best by name.
+  // AI agent over MCP, started from the app's Run agent button (Claude Haiku drives the tools, live send).
   async 's06-agent'() {
     const t = await newTake('s06-agent');
-    const term = await t.ctx.newPage();
-    const request = AGENT_MODE === 'llm'
-      ? [`Swap ${AGENT_ETH} ETH to USDC with the best Send2Trade strategy. Skip any that can't take it and prefer ones that beat a plain Uniswap swap.`, '--llm']
-      : [AGENT_ETH];
-    if (AGENT_DRY) request.push('--dry');
-    const code = await runAgentOnScreen(term, request, { S2T_MAX_ETH_PER_CALL: AGENT_ETH });
-    await sleep(6000);
-    if (code !== 0) log(`  \x1b[33magent exited ${code}: keep the take only if the failure is the story\x1b[0m`);
-    await term.close(); // ends the terminal take cleanly before the app tab opens
     const page = await openApp(t.ctx);
-    await glide(page, page.getByRole('tab', { name: /Agent runs/ }));
+    await glide(page, page.getByRole('tab', { name: /^Agent/ }));
+    await sleep(1500);
+    const amt = page.getByLabel('Agent ETH amount');
+    await glide(page, amt);
+    await amt.fill('');
+    await amt.pressSequentially(AGENT_ETH, { delay: 120 });
+    await sleep(600);
+    const llm = page.getByLabel('Claude Haiku drives the tools');
+    await glide(page, llm, { click: false }); await llm.check(); await sleep(500);
+    const live = page.getByLabel(/Send for real/);
+    await glide(page, live, { click: false }); await live.check(); await sleep(700);
+    await glide(page, page.getByRole('button', { name: 'Run agent' }));
+    const t0 = Date.now();
+    await page.getByRole('button', { name: 'Run agent' }).waitFor({ timeout: 300_000 }).catch(() => fail('agent run did not finish within 300 s'));
+    log(`  agent run took ${Math.round((Date.now() - t0) / 1000)}s`);
+    const out = (await page.locator('pre.agent-out').innerText().catch(() => '')).trim();
+    log('  agent output:\n' + out.split('\n').map((l) => '    ' + l).join('\n'));
+    await sleep(1500);
+    await glide(page, page.locator('pre.agent-out'), { click: false });
+    await sleep(5000);
+    const run = page.locator('article.run').first();
+    await run.scrollIntoViewIfNeeded();
+    await glide(page, run, { click: false });
+    await sleep(8000);
+    const hash = out.match(/0x[0-9a-f]{64}/i)?.[0] ?? null;
+    return t.done({ agentOutput: out, tx: hash, mode: 'llm-app' });
+  },
+
+  // Explorer close-up of an already indexed tx (EXPLORER_TX), opened on the event log.
+  async 's04x-explorer'() {
+    const hash = get('EXPLORER_TX');
+    if (!hash) fail('EXPLORER_TX not set');
+    const t = await newTake('s04x-explorer');
+    const ex = await explorerPage(t.ctx, `/tx/${hash}`);
+    if (ex) { await sleep(5000); await ex.page.mouse.wheel(0, 400); await sleep(3000);
+      if (ex.base === EXPLORER) { await ex.page.goto(`${EXPLORER}/tx/${hash}#eventlog`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(7000); await ex.page.mouse.wheel(0, 300); await sleep(4000); } }
+    return t.done({ tx: hash, explorer: ex?.base ?? null });
+  },
+
+  // Fork: anyone can fork a strategy into their own subname; 20% of the fork's fees go to the parent's owner.
+  async 's06b-fork'() {
+    const t = await newTake('s06b-fork');
+    const page = await openApp(t.ctx);
+    await connect(page);
+    const c = card(page, 'eth-to-usdc');
+    await glide(page, c.getByRole('button', { name: /^Fork$/ }));
+    await sleep(1200);
+    const lab = c.getByLabel('New strategy label');
+    await glide(page, lab);
+    await lab.fill('');
+    await lab.pressSequentially(FORK_LABEL, { delay: 110 });
+    await sleep(800);
+    const n = sentTxs.length;
+    await glide(page, c.getByRole('button', { name: /^Fork as / }));
+    await c.getByText(/Forked · read back from ENS/).waitFor({ timeout: 180_000 }).catch(() => fail('no fork read-back within 180 s'));
+    const hash = sentTxs[n]?.hash ?? null;
+    if (hash) sentTxs[n].what = `forkStrategy eth-to-usdc -> ${FORK_LABEL}`;
+    await glide(page, c.locator('.readback'), { click: false });
+    await sleep(6000);
+    const lin = page.locator('p.lineage');
+    log(`  lineage lines: ${(await lin.allInnerTexts()).join(' | ')}`);
+    if (await lin.count()) { await glide(page, lin.first(), { click: false }); await sleep(5000); }
+    await glide(page, page.getByRole('tab', { name: /^Leaderboard/ }));
     await sleep(7000);
-    return t.done({ agentExit: code, mode: AGENT_MODE });
+    return t.done({ tx: hash, forkLabel: FORK_LABEL, lineage: await lin.allInnerTexts().catch(() => []) });
   },
 
   // Scorecard: win rate vs plain swap, fees waived, demotion.
