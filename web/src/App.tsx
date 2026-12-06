@@ -370,7 +370,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
   const row = (f: Fill) => <li key={`${f.txHash}${f.router}`}><button className="arow" onClick={() => onPick(f)}>
     <span className="arow-top"><b>{label(f.router)}</b><span className="mono">{eth(f.ethIn)} ETH</span></span>
     <span className="arow-mid">{f.kind === 'executed' ? <><span className="mono up">{usdc(f.amountOut)} USDC</span><span className="mono dim">{vsOracle(qualityBps(f))}</span>{f.benchmarkOut !== null && <span className="mono">{bps(upliftBps(f))} vs plain</span>}{f.feeWaived ? <span className="ev ev-waived">fee waived</span> : f.fee > 0n ? <span className="mono dim">fee {usdc(f.fee, 4)} USDC</span> : null}</> : <span className="ev ev-rej">{f.reason}</span>}</span>
-    <span className="arow-bot"><span className="dim">{names[f.sender] ?? shortHex(f.sender)}</span><Tx hash={f.txHash} /></span>
+    <span className="arow-bot"><span className="dim" title={names[f.sender] ? f.sender : `${f.sender} (no primary ENS name set)`}>{names[f.sender] ?? shortHex(f.sender)}</span><Tx hash={f.txHash} /></span>
   </button></li>;
   return <section className="pnl bottom" id="audit" aria-label="Audit log">
     <header className="pnl-tabs btabs" role="tablist">
