@@ -342,6 +342,29 @@ contract Send2TradeForkTest is Test {
         assertEq(count, 0, "no bond on eth-to-usdc, nothing paid");
     }
 
+    // ---------------------------------------------------------------- limit-order names
+
+    function test_limitOrderNameRefusesBelowFloorThenFillsAfterEdit() public {
+        _edit("tight-guard", "s2t.minUsdcPerEth", "1000000"); // far above market
+        (IStrategyRouter.Reason r,,) = StrategyRouter(tightGuard).preview(user, 0.002 ether);
+        assertEq(uint8(r), uint8(IStrategyRouter.Reason.LIMIT_NOT_MET));
+        uint256 before = user.balance;
+        vm.expectEmit(true, false, false, true, tightGuard);
+        emit IStrategyRouter.Rejected(user, 0.002 ether, IStrategyRouter.Reason.LIMIT_NOT_MET);
+        _send(user, tightGuard, 0.002 ether);
+        assertEq(user.balance, before, "refunded in the same tx");
+        _edit("tight-guard", "s2t.minUsdcPerEth", "1000"); // far below market
+        _send(user, tightGuard, 0.002 ether);
+        assertEq(StrategyRouter(tightGuard).executions(), 1);
+        assertGe(_usdc(user) * 1e18 / 0.002 ether, 1000e6, "fill at or above the limit");
+    }
+
+    function test_garbledLimitFailsClosed() public {
+        _edit("tight-guard", "s2t.minUsdcPerEth", "46k");
+        (IStrategyRouter.Reason r,,) = StrategyRouter(tightGuard).preview(user, 0.002 ether);
+        assertEq(uint8(r), uint8(IStrategyRouter.Reason.POLICY_UNREADABLE));
+    }
+
     // ---------------------------------------------------------------- red
 
     function test_red_overMaxEthRefundedSameTx() public {
