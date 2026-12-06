@@ -17,6 +17,7 @@
 //   FILM_OUT         default /private/tmp/claude-501/s/250436157580/scratchpad/send2trade-film
 //   GREEN_ETH 0.005  RED_ETH 0.02  NEW_MAX_ETH 0.03  OLD_MAX_ETH 0.01  AGENT_ETH 0.008
 //   AGENT_MODE       llm (Claude Haiku drives the MCP tools) | rule
+//   AGENT_DRY=1      agent stops before execute (smoke test only, not a film take)
 //   S2T_EDIT_MODE    script (owner key sends setText) | manual (wait for an edit made elsewhere)
 //   FILM_HEADLESS=1  run without a visible window (video is recorded either way)
 //   FILM_CURSOR=0    hide the drawn cursor dot
@@ -61,6 +62,7 @@ const OLD_MAX_ETH = get('OLD_MAX_ETH', '0.01');
 const NEW_MAX_ETH = get('NEW_MAX_ETH', '0.03');
 const AGENT_ETH = get('AGENT_ETH', '0.008');
 const AGENT_MODE = get('AGENT_MODE', 'llm');
+const AGENT_DRY = get('AGENT_DRY', '0') === '1'; // smoke test: the agent stops before execute
 const EDIT_MODE = get('S2T_EDIT_MODE', 'script');
 const HEADLESS = get('FILM_HEADLESS', '0') === '1';
 const CURSOR = get('FILM_CURSOR', '1') !== '0';
@@ -450,9 +452,11 @@ const SHOTS = {
     const request = AGENT_MODE === 'llm'
       ? [`Swap ${AGENT_ETH} ETH to USDC with the best Send2Trade strategy. Skip any that can't take it and prefer ones that beat a plain Uniswap swap.`, '--llm']
       : [AGENT_ETH];
+    if (AGENT_DRY) request.push('--dry');
     const code = await runAgentOnScreen(term, request, { S2T_MAX_ETH_PER_CALL: AGENT_ETH });
     await sleep(6000);
     if (code !== 0) log(`  \x1b[33magent exited ${code}: keep the take only if the failure is the story\x1b[0m`);
+    await term.close(); // ends the terminal take cleanly before the app tab opens
     const page = await openApp(t.ctx);
     await glide(page, page.getByRole('tab', { name: /Agent runs/ }));
     await sleep(7000);
@@ -522,6 +526,8 @@ async function main() {
   else {
     const list = cmd === 'all' ? Object.keys(SHOTS) : args;
     for (const s of list) if (!SHOTS[s]) fail(`unknown shot "${s}". Shots: ${Object.keys(SHOTS).join(', ')}`);
+    const up = await fetch(WEB).then((x) => x.status).catch(() => 0);
+    if (up !== 200) fail(`web app not reachable at ${WEB} (status ${up}). Start it first: pnpm --dir web dev`);
     if (list.includes('s05-live-edit') && EDIT_MODE === 'script' && (await maxEthOf('tight-guard')) !== OLD_MAX_ETH) fail(`tight-guard s2t.maxEth is not ${OLD_MAX_ETH}; run "node film/record.mjs reset" first`);
     for (const s of list) { log(`\n▶ ${s}`); await SHOTS[s](); }
     log(`\nTakes in ${OUT} (index: takes.jsonl). Tight-guard is left at its edited cap; "reset" puts it back.`);
