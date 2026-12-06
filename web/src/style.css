@@ -385,3 +385,24 @@ img.obj { display: block; flex: none; object-fit: contain; }
 @media (max-width: 1280px) { .edit-grid { grid-template-columns: 1fr; } }
 .lb-chip { margin-left: 8px; vertical-align: middle; }
 .lb tr.lb-demoted td { opacity: .7; }
+.agentv { display: grid; gap: 12px; padding: 12px; }
+.agent-run { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; padding: 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+.agent-run .fld { width: 150px; }
+.agent-run .fld-in { height: 40px; }
+.agent-run .form-note { flex-basis: 100%; }
+.chk { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; color: var(--muted); }
+.chk input { width: 16px; height: 16px; accent-color: var(--accent); }
+.agent-out { margin: 0; max-height: 260px; overflow: auto; padding: 12px; border-radius: 12px; background: var(--night); color: #d9d4ea; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run { display: grid; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); min-width: 0; }
+.run-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.run-head b { font-size: 14px; overflow-wrap: anywhere; }
+.run-head span { font-size: 11px; }
+.tl { list-style: none; margin: 0; padding: 0 0 0 18px; display: grid; gap: 8px; border-left: 2px solid var(--line-2); margin-left: 6px; }
+.tl li { position: relative; display: grid; gap: 1px; font-size: 12.5px; min-width: 0; }
+.tl li::before { content: ''; position: absolute; left: -25px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); border: 2px solid var(--surface); }
+.tl li span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.tl-ok::before { background: var(--up) !important; }
+.tl-skip::before { background: var(--gold-2) !important; }
+.tl-chosen::before { background: var(--accent) !important; }
+.tl-chosen b { color: var(--accent-2); }
+.tl-skip b { color: var(--gold); }

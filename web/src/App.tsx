@@ -5,7 +5,7 @@ import {
   EDITABLE_KEYS, addrUrl, eip681, inspect, validatePolicy, writePolicy, preview, qualityBps, receiptOf, routerAbi, scorecard, upliftBps,
   type Fill, type Strategy,
 } from '../../agent/src/core';
-import { agentRuns, client, deployment, ensureSepolia, useAudit, useNames, useStrategies, useWallet, type Wallet } from './data';
+import { client, useAgentRuns, type AgentProof, deployment, ensureSepolia, useAudit, useNames, useStrategies, useWallet, type Wallet } from './data';
 import { Copy, Icon, State, Tx, Wordmark, shortHex } from './ui';
 
 const { dep } = deployment;
@@ -258,6 +258,71 @@ function Leaderboard({ strategies, fills, names }: { strategies: Strategy[]; fil
   </table>;
 }
 
+/* ---------------- client agent: timeline of real runs + Run agent ---------------- */
+type TL = { amount: string; candidates: { name: string; state: 'skip' | 'ok' | 'chosen'; why: string }[]; chosen: string | null; why: string; exec: any | null; error: string };
+function timelineOf(p: AgentProof): TL {
+  const tr = p.mcpTrace ?? [];
+  const list = tr.find((t) => t.tool === 'list_strategies' && !t.isError)?.result?.strategies ?? [];
+  const sims = tr.filter((t) => t.tool === 'simulate');
+  const ex = tr.find((t) => t.tool === 'execute');
+  const amount = String(ex?.args?.eth ?? sims[0]?.args?.eth ?? p.request.match(/\d*\.?\d+/)?.[0] ?? '?');
+  const chosen = p.picked ?? ex?.args?.name ?? null;
+  const candidates = list.map((s: any) => {
+    const sim = sims.find((t) => t.args?.name === s.name);
+    const v = s.vsPlainSwap;
+    const score = typeof v === 'object' ? `win ${v.winRate === null ? 'n/a' : `${Math.round(v.winRate * 100)}%`}, uplift ${v.avgUpliftBps === null ? 'n/a' : `${Number(v.avgUpliftBps).toFixed(1)} bps`}` : '';
+    if (s.paused) return { name: s.name, state: 'skip', why: 'paused' };
+    if (s.maxEth !== null && Number(amount) > Number(s.maxEth)) return { name: s.name, state: 'skip', why: `maxEth ${s.maxEth} ETH < ${amount}` };
+    if (!sim) return { name: s.name, state: 'skip', why: 'not simulated' };
+    if (sim.isError || sim.result?.verdict !== 'OK') return { name: s.name, state: 'skip', why: sim.isError ? String(sim.result) : `preview() ${sim.result?.verdict}` };
+    return { name: s.name, state: s.name === chosen ? 'chosen' : 'ok', why: `${score}${s.demoted ? ' · demoted' : ''} · expect ${sim.result?.expectedUsdc} USDC` };
+  });
+  const why = p.mode === 'rule' ? (p.notes?.[p.notes.length - 1] ?? '') : (p.notes ?? []).find((n) => /win ?rate/i.test(n))?.split('\n').find((l) => /win ?rate/i.test(l))?.replace(/[*#]/g, '').trim() ?? '';
+  return { amount, candidates, chosen, why, exec: ex && !ex.isError ? ex.result : null, error: ex?.isError ? String(ex.result) : '' };
+}
+
+function AgentView() {
+  const { runs, endpoint, refresh, setRuns } = useAgentRuns();
+  const [eth, setEth] = useState('0.006');
+  const [llm, setLlm] = useState(false);
+  const [live, setLive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState('');
+  async function run() {
+    setBusy(true); setOut('');
+    try {
+      const r = await fetch('/api/agent/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eth, llm, live }) });
+      const j = await r.json();
+      setOut(j.output ?? j.error ?? '');
+      if (j.proof) setRuns((xs) => [j.proof, ...xs.filter((x) => x.file !== j.proof.file)]);
+      refresh();
+    } catch (e: any) { setOut(e?.message || String(e)); }
+    finally { setBusy(false); }
+  }
+  const shown = runs.slice(0, 6);
+  return <div className="agentv">
+    <div className="agent-run">
+      <label className="fld"><span>Amount</span><div className="fld-in"><input inputMode="decimal" value={eth} onChange={(e) => setEth(e.target.value.replace(/[^0-9.]/g, ''))} aria-label="Agent ETH amount" /><em>ETH</em></div></label>
+      <label className="chk"><input type="checkbox" checked={llm} onChange={(e) => setLlm(e.target.checked)} />Claude Haiku drives the tools</label>
+      <label className="chk"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />Send for real (Sepolia, capped)</label>
+      <button className="btn btn-primary btn-sm" disabled={busy || endpoint !== 'up'} onClick={run}><Icon name="agent" size={14} />{busy ? 'Agent running…' : 'Run agent'}</button>
+      {endpoint === 'down' && <p className="form-note">The agent runs locally over MCP. Start <code>pnpm --dir agent serve</code> to run it from this page; below are the recorded runs.</p>}
+    </div>
+    {out && <pre className="agent-out">{out.trim()}</pre>}
+    {!shown.length ? <State kind="empty" title="No client-agent runs recorded yet">Run <code>pnpm --dir agent agent 0.006</code>; each run is saved to docs/proof/agent-*.json.</State>
+      : shown.map((p) => { const t = timelineOf(p); return <article key={p.file} className="run">
+        <header className="run-head"><b>{/^\d*\.?\d+$/.test(p.request) ? `Swap ${p.request} ETH via the best strategy` : p.request}</b><span className="mono dim">{p.at.slice(0, 16).replace('T', ' ')} UTC · {p.mode === 'llm' ? p.model ?? 'Claude' : 'selection rule'}{p.dry ? ' · dry run' : ''}</span></header>
+        <ol className="tl">
+          <li className="tl-ok"><b>Request</b><span>{t.amount} ETH → USDC · list_strategies read {t.candidates.length} names from ENS</span></li>
+          {t.candidates.map((c) => <li key={c.name} className={`tl-${c.state}`}><b>{c.state === 'skip' ? 'Skipped' : c.state === 'chosen' ? 'Chosen' : 'Considered'} · {c.name.split('.')[0]}</b><span>{c.why}</span></li>)}
+          {t.chosen && <li className="tl-chosen"><b>Why {t.chosen.split('.')[0]}</b><span>{t.why || 'highest win rate vs plain swap among the names that fit'}</span></li>}
+          <li className={t.exec ? (t.exec.status === 'executed' ? 'tl-ok' : 'tl-skip') : p.dry ? 'tl-idle' : 'tl-skip'}><b>{t.exec ? `Paid by name · ${t.exec.status}` : p.dry ? 'Dry run · nothing sent' : t.error ? 'Send failed' : 'Nothing sent'}</b>
+            <span>{t.exec ? <>{t.exec.usdcOut ? `${t.exec.usdcOut} USDC · ` : ''}fee {t.exec.fee ?? 'n/a'} · <Tx hash={t.exec.txHash} /></> : t.error}</span></li>
+        </ol>
+      </article>; })}
+  </div>;
+}
+
 /* ---------------- audit log + scorecard + agent runs ---------------- */
 function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | null; error: string; strategies: Strategy[] | null; names: Record<string, string | null>; onPick: (f: Fill) => void }) {
   const [tab, setTab] = useState<'log' | 'board' | 'score' | 'agent'>('log');
@@ -270,7 +335,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
   </button></li>;
   return <section className="pnl bottom" id="audit" aria-label="Audit log">
     <header className="pnl-tabs btabs" role="tablist">
-      {([['log', 'Audit log', fills?.length], ['board', 'Leaderboard', strategies?.length], ['score', 'Scorecard', strategies?.length], ['agent', 'Agent runs', agentRuns.length]] as const).map(([k, t, n]) => <button key={k} role="tab" aria-selected={tab === k} className={`pnl-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{t}{n !== undefined && <small>{n}</small>}</button>)}
+      {([['log', 'Audit log', fills?.length], ['board', 'Leaderboard', strategies?.length], ['score', 'Scorecard', strategies?.length], ['agent', 'Agent', undefined]] as const).map(([k, t, n]) => <button key={k} role="tab" aria-selected={tab === k} className={`pnl-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{t}{n !== undefined && <small>{n}</small>}</button>)}
     </header>
     {tab === 'log' && (!dep ? <div className="tbl-wrap"><State kind="setup" title="Waiting for deployment">The audit log reads Executed and Rejected events from the routers once they are on Sepolia.</State></div>
       : error ? <div className="tbl-wrap"><State kind="error" title="Could not read router events">{error}</State></div>
@@ -285,9 +350,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
       <tbody>{strategies.map((s) => { const sc = scorecard((fills ?? []).filter((f) => f.router.toLowerCase() === s.address.toLowerCase())); return <tr key={s.label}>
         <td><b>{s.label}</b>{s.demoted && <small className="down">demoted</small>}</td><td className="mono up">{sc.allowed}</td><td className="mono down">{sc.rejected}</td><td className="mono">{pct(sc.successRate)}</td><td className="mono">{Number(sc.volumeEth).toFixed(4)} ETH</td><td className="mono">{vsOracle(sc.avgQualityBps)}</td><td className="mono">{pct(s.score?.winRate ?? sc.winRate)}</td><td className="mono">{bps(s.score?.avgUpliftBps ?? sc.avgUpliftBps)}</td><td className="mono">{usdc(sc.feesPaid, 4)}</td><td className="mono">{sc.feesWaived}</td>
       </tr>; })}</tbody></table>}</div>}
-    {tab === 'agent' && <div className="tbl-wrap">{!agentRuns.length ? <State kind="empty" title="No client-agent runs recorded yet">Run <code>pnpm --dir agent agent 0.003</code>; each run is saved to docs/proof/agent-*.json and shows up here after a rebuild.</State> : <table className="tbl">
-      <thead><tr><th>When (UTC)</th><th>Request</th><th>Mode</th><th>Paid</th><th>Result</th><th>Tx</th></tr></thead>
-      <tbody>{agentRuns.map((r) => <tr key={r.file}><td className="mono">{r.at.slice(0, 16).replace('T', ' ')}</td><td>{r.request}</td><td className="mono">{r.mode === 'llm' ? r.model ?? 'llm' : 'rule'}</td><td className="mono">{r.picked ?? 'nothing fit'}</td><td className={r.status === 'executed' ? 'up' : 'down'}>{r.status ?? '-'}</td><td>{r.txHash ? <Tx hash={r.txHash} /> : '-'}</td></tr>)}</tbody></table>}</div>}
+    {tab === 'agent' && <AgentView />}
   </section>;
 }
 

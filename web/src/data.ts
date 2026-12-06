@@ -16,13 +16,27 @@ export const deployment: { dep: Deployment | null; error: string } = (() => {
   try { return { dep: normalizeDeployment(raw), error: '' }; } catch (e) { return { dep: null, error: (e as Error).message }; }
 })();
 
-/* Client-agent runs recorded by `pnpm --dir agent agent` (docs/proof/agent-*.json). */
+/* Client-agent runs recorded by `pnpm --dir agent agent` (docs/proof/agent-*.json). Bundled at build time;
+   refreshed from the local agent endpoint (pnpm --dir agent serve) when it is running. */
 const proofFiles = import.meta.glob('../../docs/proof/agent-*.json', { eager: true, import: 'default' }) as Record<string, any>;
-export type AgentRun = { file: string; request: string; mode: string; at: string; picked: string | null; txHash?: string; status?: string; skipped: string[]; model?: string };
-export const agentRuns: AgentRun[] = Object.entries(proofFiles).map(([file, p]) => ({
-  file: file.split('/').pop()!, request: p.request, mode: p.mode, at: p.at, picked: p.picked, txHash: p.txHash, status: p.status, model: p.model,
-  skipped: [],
-})).filter((r) => !r.file.includes('dry')).sort((a, b) => b.at.localeCompare(a.at));
+export type AgentProof = { file: string; request: string; mode: 'rule' | 'llm'; dry?: boolean; at: string; picked: string | null; txHash?: string; status?: string; model?: string; notes?: string[]; mcpTrace: { tool: string; args: any; result: any; isError?: boolean }[] };
+const bundled: AgentProof[] = Object.entries(proofFiles).map(([file, p]) => ({ ...p, file: file.split('/').pop()!, dry: p.dry ?? file.includes('-dry') }));
+const newest = (xs: AgentProof[]) => [...xs].sort((a, b) => b.at.localeCompare(a.at));
+export const agentRuns = newest(bundled);
+
+export function useAgentRuns() {
+  const [runs, setRuns] = useState<AgentProof[]>(agentRuns);
+  const [endpoint, setEndpoint] = useState<'unknown' | 'up' | 'down'>('unknown');
+  const refresh = useCallback(async () => {
+    try {
+      const r = await fetch('/api/agent/runs');
+      if (!r.ok) throw new Error(String(r.status));
+      setRuns(newest(await r.json())); setEndpoint('up');
+    } catch { setEndpoint('down'); }
+  }, []);
+  useEffect(() => { refresh(); }, [refresh]);
+  return { runs, endpoint, refresh, setRuns };
+}
 
 export type Load<T> = { data: T | null; error: string; loading: boolean };
 
