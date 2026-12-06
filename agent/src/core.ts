@@ -385,6 +385,43 @@ export async function receiptOf(client: PublicClient, s: Pick<Strategy, 'name' |
   return { name: s.name, to: s.address, txHash, status: rcpt.status !== 'success' ? 'reverted' : fill?.kind ?? 'reverted', fill, blockNumber: rcpt.blockNumber, gasUsed: rcpt.gasUsed };
 }
 
+// ---------------------------------------------------------------- owner: edit policy records
+
+export const EDITABLE_KEYS = ['s2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps'] as const;
+
+/** Mirrors the router's fail-closed parser and hard caps, so the UI refuses values the router would reject. */
+export function validatePolicy(key: string, v: string): string | null {
+  const t = v.trim();
+  if (key === 's2t.maxEth') {
+    if (!/^\d+(\.\d{1,18})?$/.test(t)) return 'decimal ETH, e.g. 0.02';
+    if (parseEther(t) === 0n) return 'must be above 0';
+    if (parseEther(t) > parseEther('0.1')) return 'router hard cap is 0.1 ETH (larger sends are refunded anyway)';
+    return null;
+  }
+  if (!/^\d+$/.test(t)) return 'whole number of bps';
+  if (key === 's2t.feeBps' && Number(t) > 100) return 'router hard cap is 100 bps';
+  if (key === 's2t.maxSlippageBps' && (Number(t) < 1 || Number(t) > 1000)) return '1 to 1000 bps';
+  return null;
+}
+
+/** Writes changed policy records through the resolver (Send2TradeNames.setTexts, owner-only) and reads them back. */
+export async function writePolicy(client: PublicClient, wallet: WalletClient, dep: Deployment, s: Strategy, changes: Record<string, string>) {
+  const account = wallet.account;
+  if (!account) throw new Error('wallet has no account');
+  const entries = Object.entries(changes);
+  if (!entries.length) throw new Error('nothing changed');
+  for (const [k, v] of entries) { const e = validatePolicy(k, v); if (e) throw new Error(`${k}: ${e}`); }
+  const node = namehash(s.name);
+  const txHash = await wallet.writeContract({
+    account, chain: sepolia, address: s.resolver, abi: namesAbi as unknown as Abi, functionName: 'setTexts',
+    args: [node, entries.map(([key, value]) => ({ key, value: value.trim() }))],
+  });
+  const rcpt = await client.waitForTransactionReceipt({ hash: txHash, timeout: 180_000 });
+  if (rcpt.status !== 'success') throw new Error(`setTexts reverted (tx ${txHash})`);
+  const back = await readName(client, s.name, entries.map(([k]) => k), dep.ensRegistry);
+  return { txHash, blockNumber: rcpt.blockNumber, readBack: back.text };
+}
+
 // ---------------------------------------------------------------- client-agent selection
 
 export type Ranked = { strategy: Strategy; preview: Preview | null; eligible: boolean; why: string };

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { formatEther, formatUnits, parseEther, type Address } from 'viem';
 import {
-  addrUrl, eip681, inspect, preview, qualityBps, receiptOf, routerAbi, scorecard, upliftBps,
+  EDITABLE_KEYS, addrUrl, eip681, inspect, validatePolicy, writePolicy, preview, qualityBps, receiptOf, routerAbi, scorecard, upliftBps,
   type Fill, type Strategy,
 } from '../../agent/src/core';
 import { agentRuns, client, deployment, ensureSepolia, useAudit, useNames, useStrategies, useWallet, type Wallet } from './data';
@@ -61,8 +61,46 @@ function TrustBadge({ s }: { s: Strategy }) {
   return <span className="bad-chip">Owner unknown</span>;
 }
 
-function StrategyCard({ s, fills, selected, onSelect, onXray }: { s: Strategy; fills: Fill[]; selected: boolean; onSelect: () => void; onXray: () => void }) {
-  const [drawer, setDrawer] = useState<'' | 'ens' | 'pay' | 'agent'>('');
+const KEY_LABEL: Record<string, string> = { 's2t.maxEth': 'Max per send (ETH)', 's2t.feeBps': 'Fee cap (bps)', 's2t.maxSlippageBps': 'Slippage cap (bps)' };
+
+/** Owner-only: writes s2t.* policy records through the resolver; the router reads them in the very next send. */
+function EditPolicy({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone: () => void }) {
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(EDITABLE_KEYS.map((k) => [k, s.records[k] ?? ''])));
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState<{ txHash: string; readBack: Record<string, string> } | null>(null);
+  const isOwner = !!wallet.account && !!s.owner && wallet.account.toLowerCase() === s.owner.toLowerCase();
+  const changes = Object.fromEntries(Object.entries(vals).filter(([k, v]) => v.trim() !== (s.records[k] ?? '')));
+  const errors = Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, validatePolicy(k, v)]));
+  const invalid = Object.values(errors).some(Boolean);
+  async function save() {
+    setErr(''); setDone(null);
+    if (!wallet.wallet) return;
+    try {
+      setBusy('Switching to Sepolia…'); await ensureSepolia();
+      setBusy('Confirm setTexts in your wallet…');
+      const r = await writePolicy(client, wallet.wallet, dep!, s, changes);
+      setDone(r); onDone();
+    } catch (e: any) { setErr(e?.shortMessage || e?.message || String(e)); }
+    finally { setBusy(''); }
+  }
+  return <div className="drawer">
+    <p className="label">Edit policy · ENS text records on {s.name}</p>
+    {!wallet.account ? <p className="form-note">Only the name owner ({s.owner ? shortHex(s.owner) : '?'}) can edit. <button className="link" onClick={wallet.connect}>Connect wallet</button></p>
+      : !isOwner ? <p className="form-note">Connected as {shortHex(wallet.account)}. Only the name owner ({s.owner ? shortHex(s.owner) : '?'}) can edit these records; the resolver rejects anyone else.</p> : null}
+    <div className="edit-grid">{EDITABLE_KEYS.map((k) => <label key={k} className="fld"><span>{KEY_LABEL[k]} <code className="dim">{k}</code></span>
+      <div className="fld-in"><input inputMode="decimal" value={vals[k]} disabled={!isOwner || !!busy} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} aria-label={k} /></div>
+      {errors[k] && <small className="warn">{errors[k]}</small>}
+    </label>)}</div>
+    <button className="btn btn-primary btn-sm" disabled={!isOwner || invalid || !Object.keys(changes).length || !!busy} onClick={save}>{busy || (Object.keys(changes).length ? `Write ${Object.keys(changes).length} record${Object.keys(changes).length > 1 ? 's' : ''}` : 'No changes')}</button>
+    {err && <p className="form-note down" role="alert">{err}</p>}
+    {done && <div className="readback" role="status"><p className="label up">Written · read back from ENS</p>{Object.entries(done.readBack).map(([k, v]) => <p key={k} className="mono small">{k} = <b>{v}</b></p>)}<Tx hash={done.txHash} /></div>}
+    <p className="form-note">The router reads these records inside receive(), so the next send uses the new values. Creator-controlled names change instantly; that is what the ⚠ badge warns about.</p>
+  </div>;
+}
+
+function StrategyCard({ s, fills, selected, onSelect, onXray, wallet, onChanged }: { s: Strategy; fills: Fill[]; selected: boolean; onSelect: () => void; onXray: () => void; wallet: Wallet; onChanged: () => void }) {
+  const [drawer, setDrawer] = useState<'' | 'ens' | 'pay' | 'agent' | 'edit'>('');
   const [qr, setQr] = useState('');
   const sc = scorecard(fills);
   const win = s.score?.winRate ?? sc.winRate;
@@ -94,7 +132,9 @@ function StrategyCard({ s, fills, selected, onSelect, onXray }: { s: Strategy; f
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'ens'} onClick={() => toggle('ens')}>ENS records</button>
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'pay'} onClick={() => toggle('pay')}><Icon name="qr" size={13} />Pay link</button>
       <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'agent'} onClick={() => toggle('agent')}><Icon name="agent" size={13} />Run via Client Agent</button>
+      <button className="btn btn-ghost btn-xs" aria-expanded={drawer === 'edit'} onClick={() => toggle('edit')}><Icon name="lock" size={13} />Edit policy</button>
     </div>
+    {drawer === 'edit' && <EditPolicy s={s} wallet={wallet} onDone={onChanged} />}
     {drawer === 'ens' && <div className="drawer">
       <p className="label">Live from ENS · resolver {shortHex(s.resolver)} · owner {s.owner ? shortHex(s.owner) : '?'}</p>
       <table className="rec"><tbody>{Object.entries(s.records).map(([k, v]) => <tr key={k}><th className="mono">{k}</th><td className="mono">{v || <span className="dim">(empty)</span>}</td></tr>)}</tbody></table>
@@ -283,7 +323,7 @@ export default function App() {
             {!dep ? <div className="pad"><State kind="setup" title="Waiting for deployment">{deployment.error || 'deployments/sepolia.json does not exist yet. The contracts builder writes it once the routers and ENS names are live on Sepolia; this page reads only real chain state.'}</State></div>
               : st.error && !st.data ? <div className="pad"><State kind="error" title="Could not read strategies from ENS" action={<button className="btn btn-ghost btn-sm" onClick={st.reload}>Retry</button>}>{st.error}</State></div>
               : !st.data ? <div className="pad"><State kind="loading" title={`Resolving ${dep.parent}…`} /></div>
-              : <div className="scards">{st.data.map((s) => <StrategyCard key={s.label} s={s} fills={(audit.data ?? []).filter((f) => f.router.toLowerCase() === s.address.toLowerCase())} selected={sel === s.label} onSelect={() => setSel(s.label)} onXray={() => { setSel(s.label); preflight(s, s.maxEth && s.maxEth < 1_000_000_000_000_000n ? s.maxEth : 1_000_000_000_000_000n); }} />)}</div>}
+              : <div className="scards">{st.data.map((s) => <StrategyCard key={s.label} s={s} fills={(audit.data ?? []).filter((f) => f.router.toLowerCase() === s.address.toLowerCase())} wallet={wallet} onChanged={st.reload} selected={sel === s.label} onSelect={() => setSel(s.label)} onXray={() => { setSel(s.label); preflight(s, s.maxEth && s.maxEth < 1_000_000_000_000_000n ? s.maxEth : 1_000_000_000_000_000n); }} />)}</div>}
           </section>
           <XRay steps={steps} mode={mode} caption={caption} />
         </div>
