@@ -468,20 +468,46 @@ const SHOTS = {
     return t.done({ created: res });
   },
 
-  // Guarantee: only if a guaranteed strategy exists (GUARANTEE_LABEL) and its send pays a top-up.
+  // Guarantee: open the shared receipt of the live bond top-up (GUARANTEE_TX) and show "Guarantee paid".
   async 's07-guarantee'() {
-    const label = get('GUARANTEE_LABEL');
-    if (!label) { log('  GUARANTEE_LABEL not set: skipping (needs a strategy with s2t.guaranteed = 1)'); return; }
+    const hash = get('GUARANTEE_TX', '0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f');
     const t = await newTake('s07-guarantee');
+    const page = await t.ctx.newPage();
+    await page.goto(`${WEB}/?tx=${hash}`, { waitUntil: 'domcontentloaded' });
+    await tid(page, 'result-guarantee').waitFor({ timeout: 60_000 }).catch(() => fail('no "Guarantee paid" line on the shared receipt within 60 s'));
+    await sleep(1500);
+    await glide(page, tid(page, 'result-card'), { click: false }); await sleep(2500);
+    await glide(page, tid(page, 'result-guarantee'), { click: false }); await sleep(4000);
+    const badge = page.locator('[data-testid^="guarantee-badge-"]').first();
+    if (await badge.count()) { await badge.scrollIntoViewIfNeeded(); await glide(page, badge, { click: false }); await sleep(4000); }
+    return t.done({ tx: hash, line: await tid(page, 'result-guarantee').innerText() });
+  },
+
+  // Limit order name (LIMIT_LABEL, s2t.minUsdcPerEth): refused below the floor -> owner lowers it -> same send passes.
+  async 's07b-limit'() {
+    const label = get('LIMIT_LABEL');
+    if (!label) { log('  LIMIT_LABEL not set: skipping (needs a send2trade.eth name with s2t.minUsdcPerEth)'); return; }
+    const t = await newTake('s07b-limit');
     const page = await openApp(t.ctx);
-    const badge = tid(page, `guarantee-badge-${label}`);
-    if (!(await badge.count())) fail(`${label} has no guarantee badge (s2t.guaranteed is not 1)`);
-    await glide(page, badge, { click: false }); await sleep(3000);
-    const text = await sendByName(page, label, get('GUARANTEE_ETH', GREEN_ETH));
-    const paid = await tid(page, 'result-guarantee').innerText().catch(() => '');
-    log(`  guarantee line: ${paid || 'none (the strategy beat the plain swap on its own)'}`);
-    if (paid) { await glide(page, tid(page, 'result-guarantee'), { click: false }); await sleep(5000); }
-    return t.done({ ui: text, guarantee: paid || null, tx: lastTx()[0] });
+    const badge = tid(page, `limit-badge-${label}`);
+    if (await badge.count()) { await badge.scrollIntoViewIfNeeded(); await glide(page, badge, { click: false }); await sleep(2500); }
+    const eth = get('LIMIT_ETH', GREEN_ETH);
+    const first = await sendByName(page, label, eth);
+    if (!/Refused/.test(first)) log(`  \x1b[33mwarning: expected a limit refusal, UI says "${first}"\x1b[0m`);
+    await glide(page, tid(page, 'result-verdict'), { click: false }); await sleep(3000);
+    const lower = get('LIMIT_LOWER');
+    if (!lower) { log('  LIMIT_LOWER not set: stopping after the refusal'); return t.done({ ui: first }); }
+    await connect(page);
+    await openSheet(page, label);
+    const field = page.locator('.sheet input[data-testid="edit-minUsdcPerEth"]');
+    if (!(await field.count())) { log('  no edit field for s2t.minUsdcPerEth in the sheet: lower it with the owner key, then re-run'); await closeSheet(page); return t.done({ ui: first }); }
+    await typeInto(page, field, lower);
+    await glide(page, tid(page, 'edit-save'));
+    await tid(page, 'edit-readback').waitFor({ timeout: 180_000 }).catch(() => fail('no read-back after lowering the limit'));
+    await closeSheet(page);
+    const second = await sendByName(page, label, eth);
+    await sleep(4000);
+    return t.done({ first, second });
   },
 
   // Strategies list: rows, then one row's sheet with its live ENS records.
