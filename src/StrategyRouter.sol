@@ -12,6 +12,7 @@ interface IENSv2Registry {
 interface IS2TResolver {
     function text(bytes32 node, string calldata key) external view returns (string memory);
     function ownerOfNode(bytes32 node) external view returns (address);
+    function parentOfNode(bytes32 node) external view returns (bytes32);
 }
 
 interface IAggregatorV3 {
@@ -40,6 +41,8 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
     uint256 public constant UPLIFT_SHARE_BPS = 5000; // the strategy may keep up to half of what it beat the benchmark by
     uint256 public constant DEMOTE_MIN_EXECUTIONS = 5;
     uint256 public constant DEMOTE_WIN_RATE_PCT = 40;
+    uint256 public constant FORK_ROYALTY_BPS = 2000; // a fork pays 20% of its performance fee to its parent's owner
+    uint24 public constant AUTO_TIER = 0; // poolFee 0 = pick the best v4 fee tier at execution
 
     IPoolManager public immutable poolManager;
     IStateView public immutable stateView;
@@ -81,7 +84,12 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         uint256 dailyCap;
         bool paused;
         address owner;
+        address parentOwner; // owner of the strategy this one was forked from (0 if none)
+        bytes32 parentNode;
     }
+
+    event ForkRoyalty(address indexed parentOwner, bytes32 indexed parentNode, uint256 amount);
+    event TierChosen(uint24 poolFee, uint256 quotedOut);
 
     constructor(IPoolManager pm, IStateView sv, IENSv2Registry reg, IAggregatorV3 feed) {
         poolManager = pm;
@@ -98,7 +106,8 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         ensNode = node;
         tokenOut = tokenOut_;
         poolFee = poolFee_;
-        if (poolFee_ == 100) tickSpacing = 1;
+        if (poolFee_ == AUTO_TIER) tickSpacing = 0;
+        else if (poolFee_ == 100) tickSpacing = 1;
         else if (poolFee_ == 500) tickSpacing = 10;
         else if (poolFee_ == 3000) tickSpacing = 60;
         else if (poolFee_ == 10000) tickSpacing = 200;
@@ -117,14 +126,16 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         if (r != Reason.OK) {
             _reject(msg.sender, msg.value, r);
         } else {
-            uint256 minOut = _spotOut(poolId(), msg.value) * (10_000 - p.slippageBps) / 10_000;
+            (PoolKey memory key, uint256 quoted) = bestPool(msg.value);
+            if (poolFee == AUTO_TIER) emit TierChosen(key.fee, quoted);
+            uint256 minOut = _floor(key, msg.value, p.slippageBps);
             uint256 bench = benchmarkOut(msg.value);
-            try poolManager.unlock(abi.encode(msg.sender, msg.value, minOut, p.slippageBps, bench, p.feeBps)) returns (
-                bytes memory res
-            ) {
+            try poolManager.unlock(
+                abi.encode(msg.sender, msg.value, minOut, p.slippageBps, bench, p.feeBps, key.fee, key.tickSpacing)
+            ) returns (bytes memory res) {
                 (uint256 out, uint256 fee) = abi.decode(res, (uint256, uint256));
                 _record(msg.sender, msg.value, out, fee, bench);
-                if (fee != 0) _payFee(p.owner, fee);
+                if (fee != 0) _splitFee(p, fee);
             } catch {
                 _reject(msg.sender, msg.value, Reason.SLIPPAGE_OR_SWAP_FAIL);
             }
@@ -134,12 +145,16 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
-        (address payer, uint256 amountIn, uint256 minOut, uint256 slip, uint256 bench, uint256 feeBps) =
-            abi.decode(data, (address, uint256, uint256, uint256, uint256, uint256));
-        PoolKey memory key = poolKey();
+        (address payer, uint256 amountIn, uint256 minOut, uint256 slip, uint256 bench, uint256 feeBps, uint24 fee24, int24 ts) =
+            abi.decode(data, (address, uint256, uint256, uint256, uint256, uint256, uint24, int24));
+        PoolKey memory key = PoolKey(address(0), tokenOut, fee24, ts, address(0));
         int256 delta = poolManager.swap(
             key,
-            SwapParams({zeroForOne: true, amountSpecified: -int256(amountIn), sqrtPriceLimitX96: _priceLimit(slip)}),
+            SwapParams({
+                zeroForOne: true,
+                amountSpecified: -int256(amountIn),
+                sqrtPriceLimitX96: _priceLimit(keccak256(abi.encode(key)), slip)
+            }),
             ""
         );
         int128 a0 = int128(delta >> 128);
@@ -201,9 +216,41 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         Policy memory p;
         (r, p) = _check(ethIn);
         if (r != Reason.OK) return (r, 0, 0);
-        uint256 spot = _spotOut(poolId(), ethIn);
-        minOut = spot * (10_000 - p.slippageBps) / 10_000;
-        fee = performanceFee(spot * (1_000_000 - poolFee) / 1_000_000, benchmarkOut(ethIn), p.feeBps);
+        (PoolKey memory key, uint256 quoted) = bestPool(ethIn);
+        minOut = _floor(key, ethIn, p.slippageBps);
+        fee = performanceFee(quoted, benchmarkOut(ethIn), p.feeBps);
+    }
+
+    /// The fixed pool, or (poolFee 0) the best ETH/tokenOut v4 fee tier for this amount. The
+    /// quote is exact for a swap that stays inside the current tick range: it uses the pool's
+    /// active liquidity and charges the LP fee on the input.
+    function bestPool(uint256 ethIn) public view returns (PoolKey memory best, uint256 bestOut) {
+        if (poolFee != AUTO_TIER) {
+            best = poolKey();
+            return (best, quoteInRange(best, ethIn));
+        }
+        uint24[4] memory fees = [uint24(100), 500, 3000, 10000];
+        int24[4] memory spacings = [int24(1), 10, 60, 200];
+        for (uint256 i; i < 4; i++) {
+            PoolKey memory k = PoolKey(address(0), tokenOut, fees[i], spacings[i], address(0));
+            uint256 q = quoteInRange(k, ethIn);
+            if (q > bestOut) {
+                bestOut = q;
+                best = k;
+            }
+        }
+        require(bestOut != 0, "no liquid tier");
+    }
+
+    function quoteInRange(PoolKey memory key, uint256 ethIn) public view returns (uint256) {
+        bytes32 id = keccak256(abi.encode(key));
+        (uint160 sqrtP,,,) = stateView.getSlot0(id);
+        uint256 liq = stateView.getLiquidity(id);
+        if (sqrtP == 0 || liq == 0) return 0;
+        uint256 amount = ethIn * (1_000_000 - key.fee) / 1_000_000;
+        uint256 s = uint256(sqrtP);
+        uint256 sNew = (liq * s) / (liq + ((amount * s) >> 96));
+        return (liq * (s - sNew)) >> 96;
     }
 
     function poolKey() public view returns (PoolKey memory) {
@@ -242,6 +289,12 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         } catch {
             return (false, p);
         }
+        try r.parentOfNode(ensNode) returns (bytes32 pn) {
+            if (pn != bytes32(0)) {
+                p.parentNode = pn;
+                p.parentOwner = r.ownerOfNode(pn);
+            }
+        } catch {}
         ok = ok1 && ok2 && ok3 && ok4 && p.owner != address(0) && p.feeBps <= MAX_FEE_BPS
             && p.slippageBps > 0 && p.slippageBps <= MAX_SLIPPAGE_BPS && p.maxEth > 0;
     }
@@ -285,6 +338,18 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
             demoted = d;
             emit Demoted(d, executions, wins);
         }
+    }
+
+    function _splitFee(Policy memory p, uint256 fee) internal {
+        if (p.parentOwner != address(0) && p.parentOwner != p.owner) {
+            uint256 royalty = (fee * FORK_ROYALTY_BPS) / 10_000;
+            if (royalty != 0) {
+                emit ForkRoyalty(p.parentOwner, p.parentNode, royalty);
+                _payFee(p.parentOwner, royalty);
+                fee -= royalty;
+            }
+        }
+        _payFee(p.owner, fee);
     }
 
     function _payFee(address owner, uint256 fee) internal {
@@ -339,13 +404,18 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         return (((amountIn * uint256(sqrtP)) >> 96) * uint256(sqrtP)) >> 96;
     }
 
+    /// Floor = mid-price output after the pool's LP fee, minus the slippage (price impact) budget.
+    function _floor(PoolKey memory key, uint256 ethIn, uint256 slip) internal view returns (uint256) {
+        return _spotOut(keccak256(abi.encode(key)), ethIn) * (1_000_000 - key.fee) / 1_000_000 * (10_000 - slip) / 10_000;
+    }
+
     function _oracleOut(uint256 amountIn) internal view returns (uint256) {
         (, int256 answer,,,) = ethUsdFeed.latestRoundData();
         return answer <= 0 ? 0 : (amountIn * uint256(answer)) / 1e20; // 8-dec USD -> 6-dec USDC
     }
 
-    function _priceLimit(uint256 slip) internal view returns (uint160) {
-        (uint160 sqrtP,,,) = stateView.getSlot0(poolId());
+    function _priceLimit(bytes32 id, uint256 slip) internal view returns (uint160) {
+        (uint160 sqrtP,,,) = stateView.getSlot0(id);
         uint256 factor = _sqrt(((10_000 - slip) * 1e36) / 10_000);
         return uint160((uint256(sqrtP) * factor) / 1e18);
     }

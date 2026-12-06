@@ -31,9 +31,11 @@ contract Send2TradeNames {
     mapping(bytes32 node => address) internal owners;
     mapping(bytes32 node => string) public labelOf;
     mapping(bytes32 node => mapping(string key => string)) internal texts;
+    mapping(bytes32 node => bytes32 parent) public parentOf; // set for forked strategies
 
     event StrategyCreated(string label, bytes32 indexed node, address router, address indexed owner);
     event TextChanged(bytes32 indexed node, string indexed indexedKey, string key, string value);
+    event StrategyForked(string label, bytes32 indexed node, bytes32 indexed parentNode, address router, address indexed owner);
     event NameTransferred(bytes32 indexed node, address indexed from, address indexed to);
 
     error LabelTaken(string label);
@@ -41,6 +43,7 @@ contract Send2TradeNames {
     error NotNameOwner();
     error UnknownName();
     error UnsupportedResolverProfile(bytes4 selector);
+    error BadOverride(string key);
 
     struct Record {
         string key;
@@ -59,10 +62,66 @@ contract Send2TradeNames {
     // ------------------------------------------------------------------ strategies
 
     /// Permissionless: anyone can open a strategy name; the caller owns it and earns its fees.
+    /// poolFee 0 = the router picks the best Uniswap v4 fee tier at execution.
     function createStrategy(string calldata label, address tokenOut, uint24 poolFee, Record[] calldata records)
         external
         returns (address router)
     {
+        bytes32 node;
+        (node, router) = _create(label, msg.sender);
+        for (uint256 i; i < records.length; i++) {
+            _setText(node, records[i].key, records[i].value);
+        }
+        StrategyRouter(payable(router)).initialize(node, tokenOut, poolFee);
+        emit StrategyCreated(label, node, router, msg.sender);
+    }
+
+    /// Fork a strategy: mints `<label>.<parent>.eth` for the caller with a new router clone that
+    /// trades the same token on the same pool setting, copies the parent's s2t.* records, and lets
+    /// the caller override maxEth / feeBps / maxSlippageBps (empty string = copy) within the hard
+    /// caps. The parent's owner earns FORK_ROYALTY_BPS of every performance fee the fork earns.
+    function forkStrategy(
+        string calldata parentLabel_,
+        string calldata label,
+        string calldata maxEth,
+        string calldata feeBps,
+        string calldata maxSlippageBps
+    ) external returns (address router) {
+        bytes32 pn = nodeOfLabel[keccak256(bytes(parentLabel_))];
+        if (pn == bytes32(0)) revert UnknownName();
+        StrategyRouter pr = StrategyRouter(payable(routerOf[pn]));
+        bytes32 node;
+        (node, router) = _create(label, msg.sender);
+        parentOf[node] = pn;
+        _copyOrSet(pn, node, "s2t.maxEth", maxEth, 18, StrategyRouter(payable(routerImplementation)).ABS_MAX_ETH());
+        _copyOrSet(pn, node, "s2t.feeBps", feeBps, 0, StrategyRouter(payable(routerImplementation)).MAX_FEE_BPS());
+        _copyOrSet(pn, node, "s2t.maxSlippageBps", maxSlippageBps, 0, StrategyRouter(payable(routerImplementation)).MAX_SLIPPAGE_BPS());
+        _setText(node, "s2t.dailyCapEth", texts[pn]["s2t.dailyCapEth"]);
+        _setText(node, "s2t.tokenOut", texts[pn]["s2t.tokenOut"]);
+        _setText(node, "s2t.forkOf", string.concat(labelOf[pn], ".", parentLabel, ".eth"));
+        _setText(node, "description", string.concat("Fork of ", labelOf[pn], ".", parentLabel, ".eth. ", texts[pn]["description"]));
+        StrategyRouter(payable(router)).initialize(node, pr.tokenOut(), pr.poolFee());
+        emit StrategyCreated(label, node, router, msg.sender);
+        emit StrategyForked(label, node, pn, router, msg.sender);
+    }
+
+    function parentOfNode(bytes32 node) external view returns (bytes32) {
+        return parentOf[node];
+    }
+
+    function _copyOrSet(bytes32 from, bytes32 to, string memory key, string calldata v, uint8 decimals, uint256 cap)
+        internal
+    {
+        if (bytes(v).length == 0) {
+            _setText(to, key, texts[from][key]);
+            return;
+        }
+        (bool ok, uint256 x) = StrategyRouter(payable(routerImplementation)).parseDecimal(v, decimals);
+        if (!ok || x > cap || x == 0) revert BadOverride(key);
+        _setText(to, key, v);
+    }
+
+    function _create(string calldata label, address owner) internal returns (bytes32 node, address router) {
         bytes memory lb = bytes(label);
         if (lb.length == 0 || lb.length > 63) revert BadLabel();
         for (uint256 i; i < lb.length; i++) {
@@ -71,18 +130,13 @@ contract Send2TradeNames {
         }
         bytes32 lh = keccak256(lb);
         if (nodeOfLabel[lh] != bytes32(0)) revert LabelTaken(label);
-        bytes32 node = keccak256(abi.encodePacked(parentNode, lh));
+        node = keccak256(abi.encodePacked(parentNode, lh));
         router = _clone(routerImplementation);
         nodeOfLabel[lh] = node;
         routerOf[node] = router;
-        owners[node] = msg.sender;
+        owners[node] = owner;
         labelOf[node] = label;
         labels.push(label);
-        for (uint256 i; i < records.length; i++) {
-            _setText(node, records[i].key, records[i].value);
-        }
-        StrategyRouter(payable(router)).initialize(node, tokenOut, poolFee);
-        emit StrategyCreated(label, node, router, msg.sender);
     }
 
     function setText(bytes32 node, string calldata key, string calldata value) external {
