@@ -4,6 +4,7 @@
 // agent run. Nothing is mocked or typed into the UI by hand. See docs/FILM.md for the shot list.
 //
 //   node film/record.mjs check            preflight: web app, deployment, wallet budget, explorer (no txs)
+//   node film/record.mjs dry              read-only selector check against web/TESTIDS.md (headless, no txs)
 //   node film/record.mjs all              record every shot in order (sends real Sepolia txs)
 //   node film/record.mjs s03-green s04-red   record selected shots
 //   node film/record.mjs reset            put tight-guard s2t.maxEth back (owner tx), for another take
@@ -18,7 +19,7 @@
 //   GREEN_ETH 0.005  RED_ETH 0.02  NEW_MAX_ETH 0.03  OLD_MAX_ETH 0.01  AGENT_ETH 0.008
 //   AGENT_MODE       llm (Claude Haiku drives the MCP tools) | rule
 //   AGENT_DRY=1      agent stops before execute (smoke test only, not a film take)
-//   S2T_EDIT_MODE    app (owner edits in the web app's Edit policy drawer) | script (owner key sends
+//   (live edit: the owner edits s2t.maxEth in the web app side sheet; "reset" restores it with the owner key)
 //                    setText from here) | manual (wait for an edit made elsewhere)
 //   FILM_HEADLESS=1  run without a visible window (video is recorded either way)
 //   FILM_CURSOR=0    hide the drawn cursor dot
@@ -229,47 +230,61 @@ async function openApp(ctx) {
   const page = await ctx.newPage();
   const res = await page.goto(WEB, { waitUntil: 'domcontentloaded' }).catch((e) => fail(`web app not reachable at ${WEB}: ${e.message}. Start it: pnpm --dir web dev`));
   if (!res?.ok()) fail(`web app at ${WEB} answered ${res?.status()}`);
-  await page.locator('article.scard').first().waitFor({ timeout: 60_000 }).catch(() => fail('no strategy cards rendered within 60 s (deployment or RPC problem; check the app)'));
+  await page.locator('[data-testid^="strategy-row-"]').first().waitFor({ timeout: 60_000 }).catch(() => fail('no strategy rows rendered within 60 s (deployment or RPC problem; check the app)'));
   await page.mouse.move(W / 2, H / 2);
   await sleep(1500);
   return page;
 }
 
-const card = (page, label) => page.locator('article.scard').filter({ has: page.locator('.scard-title b', { hasText: new RegExp(`^${label}$`) }) });
+// Stable hooks from web/TESTIDS.md
+const tid = (page, id) => page.getByTestId(id);
+const row = (page, label) => tid(page, `strategy-row-${label}`);
 
 async function connect(page) {
-  const btn = page.getByRole('button', { name: /Connect wallet/ }).first();
+  const btn = tid(page, 'connect-wallet');
   if (await btn.isVisible().catch(() => false)) { await glide(page, btn); await sleep(1200); }
 }
 
-/** Fill the ticket and send through the injected wallet; returns the status line text. */
-async function sendFromTicket(page, label, eth, { preflight = true } = {}) {
+async function typeInto(page, loc, text, delay = 110) {
+  await glide(page, loc);
+  await loc.fill('');
+  await loc.pressSequentially(text, { delay });
+  await sleep(700);
+}
+
+/** Pick the name, type the amount, press Send through the injected wallet; waits for this send's result card. */
+async function sendByName(page, label, eth) {
   await connect(page);
-  const select = page.locator('aside.form').getByLabel('Strategy');
-  await glide(page, select, { click: false });
-  await select.selectOption(label);
-  await sleep(600);
-  const amt = page.locator('aside.form').getByLabel('ETH amount');
-  await glide(page, amt);
-  await amt.fill('');
-  await amt.pressSequentially(eth, { delay: 110 });
-  await sleep(900);
-  if (preflight) {
-    await glide(page, page.locator('aside.form').getByRole('button', { name: /Pre-flight/ }));
-    await sleep(4500);
-  }
-  await glide(page, page.locator('aside.form').getByRole('button', { name: new RegExp(`^Send .*ETH to`) }));
-  await sleep(600); // send() clears the old status line synchronously
-  await page.waitForFunction(() => {
-    const st = document.querySelector('aside.form [role=status]');
-    const btn = [...document.querySelectorAll('aside.form button')].find((b) => b.className.includes('btn-lg'));
-    return !!st && st.textContent.trim().length > 0 && !!btn && /^Send /.test(btn.textContent.trim());
-  }, null, { timeout: 180_000 }).catch(() => fail(`no receipt shown for ${label} within 180 s`));
-  const text = (await page.locator('aside.form [role=status]').innerText()).trim();
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'smooth' }));
+  await sleep(800);
+  await typeInto(page, tid(page, 'amount-input'), eth);
+  await glide(page, tid(page, 'name-picker'));
+  await sleep(700);
+  await glide(page, tid(page, `name-option-${label}`));
+  await sleep(700);
+  const before = await tid(page, 'result-card').innerText().catch(() => '');
+  await glide(page, tid(page, 'send-button'));
+  await page.waitForFunction((prev) => {
+    const card = document.querySelector('[data-testid="result-card"]');
+    const btn = document.querySelector('[data-testid="send-button"]');
+    const err = document.querySelector('.hero [role=alert]');
+    if (err) return true;
+    return !!card && /Your send/.test(card.textContent) && card.textContent !== prev && !!btn && /^Send$/.test(btn.textContent.trim());
+  }, before, { timeout: 180_000 }).catch(() => fail(`no result for ${label} within 180 s`));
+  const err = await page.locator('.hero [role=alert]').innerText().catch(() => '');
+  if (err) fail(`send failed in the app: ${err}`);
+  const text = (await tid(page, 'result-card').innerText()).replace(/\s+/g, ' ').trim();
   log(`  ui: ${text}`);
-  await page.locator('#xray').scrollIntoViewIfNeeded();
   return text;
 }
+
+async function openSheet(page, label) {
+  await row(page, label).scrollIntoViewIfNeeded();
+  await glide(page, tid(page, `row-menu-${label}`));
+  await tid(page, 'sheet').waitFor({ timeout: 10_000 });
+  await sleep(1200);
+}
+async function closeSheet(page) { await page.keyboard.press('Escape'); await sleep(800); }
 
 async function explorerPage(ctx, path) {
   const page = await ctx.newPage();
@@ -357,219 +372,163 @@ async function runAgentOnScreen(page, args, env) {
 // ------------------------------------------------------------------ shots
 
 const SHOTS = {
-  // 0:00 product on screen immediately; narration states the problem over the live app.
+  // Hero open: the product on screen immediately.
   async 's01-open'() {
     const t = await newTake('s01-open');
     const page = await openApp(t.ctx);
-    await sleep(3000);
-    for (const l of ['eth-to-usdc', 'tight-guard', 'fast-lane']) { await glide(page, card(page, l).locator('.scard-title'), { click: false }); await sleep(1800); }
     await sleep(2500);
+    await glide(page, page.locator('h1'), { click: false }); await sleep(2500);
+    await glide(page, tid(page, 'result-card'), { click: false }); await sleep(2500);
+    await glide(page, tid(page, 'progress-step-beat'), { click: false }); await sleep(2000);
     return t.done();
   },
 
-  // ENS records are the rules: open the live record drawer.
-  async 's02-records'() {
-    const t = await newTake('s02-records');
+  // Green send by name; the progress line fills and the result card shows the USDC and the plain-swap verdict.
+  async 's02-green'() {
+    const t = await newTake('s02-green');
     const page = await openApp(t.ctx);
-    const c = card(page, 'eth-to-usdc');
-    await glide(page, c.getByRole('button', { name: 'ENS records' }));
-    await sleep(1500);
-    const row = c.locator('table.rec tr', { hasText: 's2t.maxEth' }).locator('th');
-    if (await row.count()) await glide(page, row.first(), { click: false });
-    await sleep(6000);
-    return t.done();
+    const text = await sendByName(page, 'eth-to-usdc', GREEN_ETH);
+    await glide(page, tid(page, 'progress-step-done'), { click: false }); await sleep(2000);
+    await glide(page, tid(page, 'result-verdict'), { click: false }); await sleep(4000);
+    await glide(page, tid(page, 'share-button')); await sleep(3500);
+    await page.keyboard.press('Escape').catch(() => {}); await page.mouse.click(40, H - 40); await sleep(800);
+    return t.done({ ui: text, tx: lastTx()[0] });
   },
 
-  // Green: eth-to-usdc, pre-flight, send; X-Ray lights up incl. "Beat plain swap?".
-  async 's03-green'() {
-    const t = await newTake('s03-green');
+  // Red: oversized send to tight-guard -> refused at Policy, ETH refunded in the same tx.
+  async 's03-red'() {
+    const t = await newTake('s03-red');
     const page = await openApp(t.ctx);
-    const text = await sendFromTicket(page, 'eth-to-usdc', GREEN_ETH);
-    await sleep(2000);
-    await glide(page, page.locator('.xr-step', { hasText: 'Beat plain swap?' }), { click: false });
-    await sleep(7000);
-    return t.done({ ui: text });
-  },
-
-  // Red: oversized send to tight-guard -> OVER_MAX_ETH -> refunded in the same tx, shown on the explorer.
-  async 's04-red'() {
-    const t = await newTake('s04-red');
-    const page = await openApp(t.ctx);
-    const text = await sendFromTicket(page, 'tight-guard', RED_ETH);
-    if (!/Rejected/.test(text)) log(`  \x1b[33mwarning: expected a rejection, UI says "${text}"\x1b[0m`);
-    await sleep(2500);
-    await glide(page, page.locator('.xr-step', { hasText: 'Policy' }), { click: false });
-    await sleep(5000);
+    const text = await sendByName(page, 'tight-guard', RED_ETH);
+    if (!/Refused/.test(text)) log(`  \x1b[33mwarning: expected a refusal, UI says "${text}"\x1b[0m`);
+    await glide(page, tid(page, 'progress-step-policy'), { click: false }); await sleep(2500);
+    await glide(page, tid(page, 'result-verdict'), { click: false }); await sleep(3500);
     const [hash] = lastTx();
     const ex = await explorerPage(t.ctx, `/tx/${hash}`);
-    if (ex) { await sleep(6000); await ex.page.mouse.wheel(0, 500); await sleep(3500); }
-    if (ex?.base === EXPLORER) { // Etherscan: event log shows Rejected(sender, ethIn, reason=2)
-      await ex.page.goto(`${EXPLORER}/tx/${hash}#eventlog`, { waitUntil: 'domcontentloaded' }).catch(() => {});
-      await sleep(6000);
-    }
+    if (ex) { await sleep(6000); await ex.page.mouse.wheel(0, 500); await sleep(3000); await ex.page.close(); }
     return t.done({ ui: text, tx: hash, explorer: ex?.base ?? null });
   },
 
-  // Live edit: s2t.maxEth on tight-guard goes up in ENS; the same oversized send now passes.
-  async 's05-live-edit'() {
+  // Owner edits s2t.maxEth in the side sheet; the same oversized send now passes.
+  async 's04-live-edit'() {
     const before = await maxEthOf('tight-guard');
     log(`  tight-guard s2t.maxEth on-chain: ${before}`);
-    const t = await newTake('s05-live-edit');
+    const owner = await client.readContract({ address: namesAddr, abi: namesAbi, functionName: 'ownerOfNode', args: [nodeOf('tight-guard')] });
+    if (!sender || owner.toLowerCase() !== sender.address.toLowerCase()) fail(`the film wallet must be the name owner ${owner} for the in-app edit`);
+    const t = await newTake('s04-live-edit');
     const page = await openApp(t.ctx);
     await connect(page);
-    const c = card(page, 'tight-guard');
-    await glide(page, c.getByRole('button', { name: 'ENS records' }));
-    await glide(page, c.locator('table.rec tr', { hasText: 's2t.maxEth' }).locator('th').first(), { click: false });
-    await sleep(4000);
-    let editHash = null;
-    if (EDIT_MODE === 'app') {
-      const owner = await client.readContract({ address: namesAddr, abi: namesAbi, functionName: 'ownerOfNode', args: [nodeOf('tight-guard')] });
-      if (!sender || owner.toLowerCase() !== sender.address.toLowerCase()) fail(`S2T_EDIT_MODE=app needs the film wallet to be the name owner ${owner}; use S2T_EDIT_MODE=script`);
-      await glide(page, c.getByRole('button', { name: /Edit policy/ }));
-      await sleep(1200);
-      const input = c.getByLabel('s2t.maxEth');
-      await glide(page, input);
-      await input.fill('');
-      await input.pressSequentially(NEW_MAX_ETH, { delay: 140 });
-      await sleep(900);
-      const n = sentTxs.length;
-      await glide(page, c.getByRole('button', { name: /^Write \d+ record/ }));
-      await Promise.race([c.getByText(/read back from ENS/).waitFor({ timeout: 180_000 }), c.locator('[role=alert]').waitFor({ timeout: 180_000 })]).catch(() => {});
-      if (!(await c.getByText(/read back from ENS/).count())) { await page.screenshot({ path: join(OUT, 's05-fail.png') }); fail(`no read-back after Write; alert: ${await c.locator('[role=alert]').innerText().catch(() => 'none')}`); }
-      editHash = sentTxs[n]?.hash ?? null;
-      if (editHash) sentTxs[n].what = `setTexts s2t.maxEth=${NEW_MAX_ETH} (web app)`;
-      await glide(page, c.locator('.readback'), { click: false });
-      await sleep(5000);
-      if (editHash) {
-        const ex = await explorerPage(t.ctx, `/tx/${editHash}`);
-        if (ex) { await sleep(6000); await ex.page.close(); }
-        await page.bringToFront();
-      }
-    } else if (EDIT_MODE === 'manual') {
-      log(`  waiting up to 5 min for s2t.maxEth to change on-chain (edit it in the ENS app or with cast)…`);
-      for (let i = 0; i < 100 && (await maxEthOf('tight-guard')) === before; i++) await sleep(3000);
-      if ((await maxEthOf('tight-guard')) === before) fail('s2t.maxEth did not change');
-    } else {
-      editHash = await setMaxEth('tight-guard', NEW_MAX_ETH);
-      const ex = await explorerPage(t.ctx, `/tx/${editHash}`);
-      if (ex) { await sleep(7000); await ex.page.close(); }
-      await page.bringToFront();
-    }
-    if (ENS_APP) { // read-only view of the same record in the ENS app, if it renders our ENSv2 wildcard name
-      const ens = await t.ctx.newPage();
-      await ens.goto(`${ENS_APP}/tight-guard.${parent}?tab=records`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
-      await sleep(8000);
-      await ens.close();
-      await page.bringToFront();
-    }
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.locator('article.scard').first().waitFor({ timeout: 60_000 });
-    await sleep(1500);
-    const c2 = card(page, 'tight-guard');
-    await glide(page, c2.getByRole('button', { name: 'ENS records' }));
-    await glide(page, c2.locator('table.rec tr', { hasText: 's2t.maxEth' }).locator('th').first(), { click: false });
-    await sleep(4000);
-    const text = await sendFromTicket(page, 'tight-guard', RED_ETH, { preflight: true });
-    await sleep(7000);
+    await openSheet(page, 'tight-guard');
+    await typeInto(page, tid(page, 'edit-maxEth'), NEW_MAX_ETH, 140);
+    const n = sentTxs.length;
+    await glide(page, tid(page, 'edit-save'));
+    await Promise.race([tid(page, 'edit-readback').waitFor({ timeout: 180_000 }), page.locator('.sheet [role=alert]').waitFor({ timeout: 180_000 })]).catch(() => {});
+    if (!(await tid(page, 'edit-readback').count())) fail(`no read-back after Save; alert: ${await page.locator('.sheet [role=alert]').innerText().catch(() => 'none')}`);
+    const editHash = sentTxs[n]?.hash ?? null;
+    if (editHash) sentTxs[n].what = `setTexts s2t.maxEth=${NEW_MAX_ETH} (web app)`;
+    await glide(page, tid(page, 'edit-readback'), { click: false }); await sleep(4000);
+    await closeSheet(page);
+    const text = await sendByName(page, 'tight-guard', RED_ETH);
+    await sleep(5000);
     return t.done({ ui: text, editTx: editHash, maxEthBefore: before, maxEthAfter: await maxEthOf('tight-guard') });
   },
 
-  // AI agent over MCP, started from the app's Run agent button (Claude Haiku drives the tools, live send).
-  async 's06-agent'() {
-    const t = await newTake('s06-agent');
+  // The AI agent swaps by name from the page (Claude Haiku over MCP, live send, capped).
+  async 's05-agent-swap'() {
+    const t = await newTake('s05-agent-swap');
     const page = await openApp(t.ctx);
-    await glide(page, page.getByRole('tab', { name: /^Agent/ }));
-    await sleep(1500);
-    const amt = page.getByLabel('Agent ETH amount');
-    await glide(page, amt);
-    await amt.fill('');
-    await amt.pressSequentially(AGENT_ETH, { delay: 120 });
-    await sleep(600);
-    const llm = page.getByLabel('Claude Haiku drives the tools');
-    await glide(page, llm, { click: false }); await llm.check(); await sleep(500);
-    const live = page.getByLabel(/Send for real/);
-    await glide(page, live, { click: false }); await live.check(); await sleep(700);
-    await glide(page, page.getByRole('button', { name: 'Run agent' }));
+    await page.locator('#agent').scrollIntoViewIfNeeded(); await sleep(1200);
+    await glide(page, tid(page, 'agent-mode-swap'));
+    await typeInto(page, tid(page, 'agent-input'), `swap ${AGENT_ETH} ETH to USDC`);
     const t0 = Date.now();
-    await page.getByRole('button', { name: 'Run agent' }).waitFor({ timeout: 300_000 }).catch(() => fail('agent run did not finish within 300 s'));
+    await glide(page, tid(page, 'agent-run'));
+    await page.waitForFunction(() => /^Run$/.test(document.querySelector('[data-testid="agent-run"]')?.textContent.trim() ?? ''), null, { timeout: 300_000 }).catch(() => fail('agent run did not finish within 300 s'));
     log(`  agent run took ${Math.round((Date.now() - t0) / 1000)}s`);
-    const out = (await page.locator('pre.agent-out').innerText().catch(() => '')).trim();
-    log('  agent output:\n' + out.split('\n').map((l) => '    ' + l).join('\n'));
-    await sleep(1500);
-    await glide(page, page.locator('pre.agent-out'), { click: false });
-    await sleep(5000);
-    const run = page.locator('article.run').first();
-    await run.scrollIntoViewIfNeeded();
-    await glide(page, run, { click: false });
-    await sleep(8000);
-    const hash = out.match(/0x[0-9a-f]{64}/i)?.[0] ?? null;
-    return t.done({ agentOutput: out, tx: hash, mode: 'llm-app' });
+    const tl = (await tid(page, 'agent-timeline').innerText().catch(() => '')).trim();
+    log('  timeline:\n' + tl.split('\n').map((l) => '    ' + l).join('\n'));
+    await glide(page, tid(page, 'agent-timeline'), { click: false }); await sleep(8000);
+    return t.done({ timeline: tl, tx: tl.match(/0x[0-9a-f]{4,}/i)?.[0] ?? null });
   },
 
-  // Explorer close-up of an already indexed tx (EXPLORER_TX), opened on the event log.
-  async 's04x-explorer'() {
-    const hash = get('EXPLORER_TX');
-    if (!hash) fail('EXPLORER_TX not set');
-    const t = await newTake('s04x-explorer');
-    const ex = await explorerPage(t.ctx, `/tx/${hash}`);
-    if (ex) { await sleep(5000); await ex.page.mouse.wheel(0, 400); await sleep(3000);
-      if (ex.base === EXPLORER) { await ex.page.goto(`${EXPLORER}/tx/${hash}#eventlog`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(7000); await ex.page.mouse.wheel(0, 300); await sleep(4000); } }
-    return t.done({ tx: hash, explorer: ex?.base ?? null });
-  },
-
-  // Fork: anyone can fork a strategy into their own subname; 20% of the fork's fees go to the parent's owner.
-  async 's06b-fork'() {
-    const t = await newTake('s06b-fork');
+  // Create a strategy by chat: the agent turns a sentence into a new ENS name with its policy records.
+  async 's06-agent-create'() {
+    const t = await newTake('s06-agent-create');
     const page = await openApp(t.ctx);
-    await connect(page);
-    const c = card(page, 'eth-to-usdc');
-    await glide(page, c.getByRole('button', { name: /^Fork$/ }));
-    await sleep(1200);
-    const lab = c.getByLabel('New strategy label');
-    await glide(page, lab);
-    await lab.fill('');
-    await lab.pressSequentially(FORK_LABEL, { delay: 110 });
-    await sleep(800);
-    const n = sentTxs.length;
-    await glide(page, c.getByRole('button', { name: /^Fork as / }));
-    await c.getByText(/Forked · read back from ENS/).waitFor({ timeout: 180_000 }).catch(() => fail('no fork read-back within 180 s'));
-    const hash = sentTxs[n]?.hash ?? null;
-    if (hash) sentTxs[n].what = `forkStrategy eth-to-usdc -> ${FORK_LABEL}`;
-    await glide(page, c.locator('.readback'), { click: false });
-    await sleep(6000);
-    const lin = page.locator('p.lineage');
-    log(`  lineage lines: ${(await lin.allInnerTexts()).join(' | ')}`);
-    if (await lin.count()) { await glide(page, lin.first(), { click: false }); await sleep(5000); }
-    await glide(page, page.getByRole('tab', { name: /^Leaderboard/ }));
-    await sleep(7000);
-    return t.done({ tx: hash, forkLabel: FORK_LABEL, lineage: await lin.allInnerTexts().catch(() => []) });
+    await page.locator('#agent').scrollIntoViewIfNeeded(); await sleep(1200);
+    await glide(page, tid(page, 'agent-mode-create'));
+    await typeInto(page, tid(page, 'agent-create-input'), get('CREATE_PROMPT', 'a strategy that swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%'), 60);
+    await glide(page, tid(page, 'agent-create-run'));
+    await Promise.race([tid(page, 'agent-create-result').waitFor({ timeout: 300_000 }), page.locator('#agent [role=alert]').waitFor({ timeout: 300_000 })]).catch(() => {});
+    const err = await page.locator('#agent [role=alert]').innerText().catch(() => '');
+    if (err) fail(`create failed: ${err}`);
+    const res = (await tid(page, 'agent-create-result').innerText()).trim();
+    log(`  created: ${res.split('\n')[0]}`);
+    await glide(page, tid(page, 'agent-create-result'), { click: false }); await sleep(5000);
+    await page.locator('#strategies').scrollIntoViewIfNeeded(); await sleep(5000);
+    return t.done({ created: res });
   },
 
-  // Scorecard: win rate vs plain swap, fees waived, demotion.
-  async 's07-scorecard'() {
-    const sc = {};
-    for (const l of Object.keys(strat)) {
-      const r = await client.readContract({ address: strat[l].router, abi: routerAbi, functionName: 'scorecard' }).catch((e) => ({ error: e.shortMessage ?? e.message }));
-      sc[l] = Array.isArray(r) ? { executions: String(r[0]), wins: String(r[1]), upliftBpsSum: String(r[2]), rejections: String(r[3]), demoted: r[4] } : r;
-    }
-    log('  on-chain scorecards:', JSON.stringify(sc));
-    const t = await newTake('s07-scorecard');
+  // Guarantee: only if a guaranteed strategy exists (GUARANTEE_LABEL) and its send pays a top-up.
+  async 's07-guarantee'() {
+    const label = get('GUARANTEE_LABEL');
+    if (!label) { log('  GUARANTEE_LABEL not set: skipping (needs a strategy with s2t.guaranteed = 1)'); return; }
+    const t = await newTake('s07-guarantee');
     const page = await openApp(t.ctx);
-    await glide(page, page.getByRole('tab', { name: /Scorecard/ }));
-    await sleep(6000);
-    for (const l of ['eth-to-usdc', 'fast-lane']) { await glide(page, card(page, l).locator('dl.scard-grid'), { click: false }); await sleep(4000); }
-    return t.done({ scorecards: sc });
+    const badge = tid(page, `guarantee-badge-${label}`);
+    if (!(await badge.count())) fail(`${label} has no guarantee badge (s2t.guaranteed is not 1)`);
+    await glide(page, badge, { click: false }); await sleep(3000);
+    const text = await sendByName(page, label, get('GUARANTEE_ETH', GREEN_ETH));
+    const paid = await tid(page, 'result-guarantee').innerText().catch(() => '');
+    log(`  guarantee line: ${paid || 'none (the strategy beat the plain swap on its own)'}`);
+    if (paid) { await glide(page, tid(page, 'result-guarantee'), { click: false }); await sleep(5000); }
+    return t.done({ ui: text, guarantee: paid || null, tx: lastTx()[0] });
+  },
+
+  // Strategies list: rows, then one row's sheet with its live ENS records.
+  async 's08-strategies'() {
+    const t = await newTake('s08-strategies');
+    const page = await openApp(t.ctx);
+    await page.locator('#strategies').scrollIntoViewIfNeeded(); await sleep(1500);
+    for (const l of Object.keys(strat).slice(0, 4)) { if (await row(page, l).count()) { await glide(page, row(page, l), { click: false }); await sleep(1400); } }
+    await openSheet(page, 'eth-to-usdc');
+    await glide(page, tid(page, 'ens-records'), { click: false }); await sleep(5000);
+    await closeSheet(page);
+    return t.done();
   },
 
   // Close on the live product.
-  async 's08-close'() {
-    const t = await newTake('s08-close');
+  async 's09-close'() {
+    const t = await newTake('s09-close');
     const page = await openApp(t.ctx);
     await page.evaluate(() => scrollTo({ top: 0, behavior: 'smooth' }));
-    await sleep(9000);
+    await sleep(8000);
     return t.done();
   },
 };
+
+/** Read-only selector check: opens the app headless, checks every test id the shots use. Sends nothing. */
+async function dry() {
+  const b = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await (await b.newContext({ viewport: { width: W, height: H } })).newPage();
+  const res = [];
+  const has = async (id) => { const n = await page.getByTestId(id).count(); res.push([id, n]); return n; };
+  try {
+    await page.goto(WEB, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid^="strategy-row-"]').first().waitFor({ timeout: 60_000 });
+    for (const id of ['connect-wallet', 'amount-input', 'name-picker', 'send-button', 'result-card', 'progress-step-name', 'progress-step-policy', 'progress-step-uniswap', 'progress-step-beat', 'progress-step-done', 'agent-mode-swap', 'agent-mode-create', 'agent-input', 'agent-run']) await has(id);
+    for (const l of ['eth-to-usdc', 'tight-guard']) { await has(`strategy-row-${l}`); await has(`row-menu-${l}`); }
+    await page.getByTestId('name-picker').click(); await has('name-option-eth-to-usdc'); await has('name-option-tight-guard'); await page.keyboard.press('Escape'); await page.mouse.click(5, 5);
+    if (await page.getByTestId('share-button').count()) { await page.getByTestId('share-button').click(); await has('share-card'); await page.mouse.click(5, 5); }
+    await page.getByTestId('row-menu-tight-guard').click(); await has('sheet');
+    for (const id of ['edit-maxEth', 'edit-feeBps', 'edit-maxSlippageBps', 'edit-save', 'fork-label', 'fork-maxEth', 'fork-submit', 'ens-records']) await has(id);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('agent-mode-create').click(); await has('agent-create-input'); await has('agent-create-run');
+    await page.getByTestId('agent-mode-swap').click(); await has('agent-timeline');
+  } finally { await b.close(); }
+  let ok = true;
+  for (const [id, n] of res) { if (!n) ok = false; log(`${n ? '\x1b[32m✓' : '\x1b[31m✗'} ${id}\x1b[0m${n > 1 ? ` (${n})` : ''}`); }
+  if (!ok) fail('some test ids are missing (agent-timeline needs a recorded run; connect-wallet hides once connected)');
+}
 
 // ------------------------------------------------------------------ commands
 
@@ -604,13 +563,14 @@ try {
 
 async function main() {
   if (cmd === 'check') await check();
+  else if (cmd === 'dry') await dry();
   else if (cmd === 'reset') await setMaxEth('tight-guard', OLD_MAX_ETH);
   else {
     const list = cmd === 'all' ? Object.keys(SHOTS) : args;
     for (const s of list) if (!SHOTS[s]) fail(`unknown shot "${s}". Shots: ${Object.keys(SHOTS).join(', ')}`);
     const up = await fetch(WEB).then((x) => x.status).catch(() => 0);
     if (up !== 200) fail(`web app not reachable at ${WEB} (status ${up}). Start it first: pnpm --dir web dev`);
-    if (list.includes('s05-live-edit') && EDIT_MODE !== 'manual' && (await maxEthOf('tight-guard')) !== OLD_MAX_ETH) fail(`tight-guard s2t.maxEth is not ${OLD_MAX_ETH}; run "node film/record.mjs reset" first`);
+    if (list.includes('s04-live-edit') && (await maxEthOf('tight-guard')) !== OLD_MAX_ETH) fail(`tight-guard s2t.maxEth is not ${OLD_MAX_ETH}; run "node film/record.mjs reset" first`);
     for (const s of list) { log(`\n▶ ${s}`); await SHOTS[s](); }
     log(`\nTakes in ${OUT} (index: takes.jsonl). Tight-guard is left at its edited cap; "reset" puts it back.`);
   }
