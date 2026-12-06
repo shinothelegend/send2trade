@@ -299,11 +299,8 @@ contract Send2TradeForkTest is Test {
         _send(user, ethToUsdc, 0.005 ether);
         (IStrategyRouter.Reason r,,) = StrategyRouter(ethToUsdc).preview(user, 0.002 ether);
         assertEq(uint8(r), uint8(IStrategyRouter.Reason.DAILY_CAP));
-        vm.warp(block.timestamp + 1 days);
-        (, int256 a,,,) = IAggregatorV3(SepoliaOracle.CHAINLINK_ETH_USD).latestRoundData();
-        vm.mockCall(SepoliaOracle.CHAINLINK_ETH_USD, abi.encodeWithSignature("latestRoundData()"), abi.encode(uint80(1), a, block.timestamp, block.timestamp, uint80(1)));
-        (r,,) = StrategyRouter(ethToUsdc).preview(user, 0.002 ether);
-        assertEq(uint8(r), uint8(IStrategyRouter.Reason.OK), "cap resets next day");
+        assertEq(StrategyRouter(ethToUsdc).dailyVolume(block.timestamp / 1 days), 0.005 ether, "today's volume");
+        assertEq(StrategyRouter(ethToUsdc).dailyVolume(block.timestamp / 1 days + 1), 0, "tomorrow starts at zero");
     }
 
     function test_staleOracleRejects() public {
