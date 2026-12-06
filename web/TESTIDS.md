@@ -25,3 +25,8 @@ One page. All ids are stable `data-testid` values.
 | Agent input | `agent-input` | |
 | Agent run | `agent-run` | needs `pnpm --dir agent serve` (proxied at /api/agent); runs Haiku and sends for real (capped) |
 | Agent timeline | `agent-timeline` | 4 lines: considered / skipped / chose / tx |
+| Result guarantee line | `result-guarantee` | only when the receipt has GuaranteePaid |
+| Share button / dialog / download | `share-button`, `share-card`, `share-download` | link is `?tx=<hash>` |
+| Guarantee badge | `guarantee-badge-<label>` | when ENS `s2t.guaranteed` = 1 |
+| Agent mode tabs | `agent-mode-swap`, `agent-mode-create` | |
+| Create-by-chat input / button / result | `agent-create-input`, `agent-create-run`, `agent-create-result` | POST /api/agent/create |

@@ -7,6 +7,8 @@ import {
 } from '../../agent/src/core';
 import { client, deployment, ensureSepolia, useAgentRuns, useAudit, useStrategies, useWallet, type AgentProof, type Wallet } from './data';
 import { Copy, Icon, Tx, shortHex } from './ui';
+import { readGuarantees, receiptByHash, receiptImage, type Guarantee } from './extras';
+import type { Hex } from 'viem';
 
 const { dep } = deployment;
 const usdc = (x: bigint, d = 2) => Number(formatUnits(x, 6)).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -33,22 +35,45 @@ function Progress({ dots }: { dots: Dot[] }) {
 }
 
 /* ---------------- result card ---------------- */
-function ResultCard({ f, label, own }: { f: Fill | null; label: string | null; own: boolean }) {
+const verdictOf = (f: Fill) => {
+  if (f.kind !== 'executed') return `${eth(f.ethIn)} ETH refunded`;
+  const up = upliftBps(f);
+  return f.fee > 0n ? `Beat a plain swap by ${up !== null ? `+${up.toFixed(1)} bps` : 'a margin'} · fee ${usdc(f.fee, 4)} USDC` : "Didn't beat a plain swap · fee waived";
+};
+
+function Share({ f, label }: { f: Fill; label: string | null }) {
+  const [img, setImg] = useState('');
+  const url = `${location.origin}${location.pathname}?tx=${f.txHash}`;
+  function open() {
+    setImg(receiptImage({ name: `${label ?? shortHex(f.router)}.${dep?.parent ?? 'send2trade.eth'}`, ethIn: `${eth(f.ethIn)} ETH`, out: f.kind === 'executed' ? `${usdc(f.amountOut - f.fee)} USDC` : 'Refused', verdict: f.kind === 'executed' ? verdictOf(f) : `${REASON_TEXT[String(f.reason)] ?? f.reason} · ${verdictOf(f)}`, tx: `${f.txHash.slice(0, 18)}…${f.txHash.slice(-6)}` }));
+  }
+  return <>
+    <button className="share-btn" data-testid="share-button" onClick={open}><Icon name="share" size={14} />Share</button>
+    {img && <div className="sheet-bg center" onClick={() => setImg('')}><div className="share" data-testid="share-card" role="dialog" aria-label="Share this receipt" onClick={(e) => e.stopPropagation()}>
+      <img src={img} alt="Receipt image" />
+      <p className="mono small wrap">{url}</p>
+      <div className="share-acts"><Copy value={url} label="receipt link" /><a className="btn btn-sm" href={img} download={`send2trade-${f.txHash.slice(0, 10)}.png`} data-testid="share-download">Download image</a><button className="btn btn-sm btn-light" onClick={() => setImg('')}>Close</button></div>
+    </div></div>}
+  </>;
+}
+
+function ResultCard({ f, label, own, guarantee }: { f: Fill | null; label: string | null; own: boolean; guarantee: bigint | null }) {
   if (!dep) return <aside className="result" data-testid="result-card" data-state="waiting"><p className="r-kicker">Result</p><p className="r-big">Waiting</p><p className="r-sub">for the Sepolia deployment</p></aside>;
   if (!f) return <aside className="result" data-testid="result-card" data-state="empty"><p className="r-kicker">Result</p><p className="r-big">–</p><p className="r-sub">Send to a name and the result lands here.</p></aside>;
   const up = upliftBps(f);
   return <aside className="result" data-testid="result-card" data-state={f.kind}>
-    <p className="r-kicker">{own ? 'Your send' : 'Latest send on Sepolia'} · {label ?? shortHex(f.router)}</p>
+    <p className="r-kicker">{own ? 'Your send' : new URLSearchParams(location.search).get('tx') ? 'Shared receipt' : 'Latest send on Sepolia'} · {label ?? shortHex(f.router)}</p>
     {f.kind === 'executed' ? <>
       <p className="r-big">{usdc(f.amountOut - f.fee)}</p>
       <p className="r-sub">USDC received for {eth(f.ethIn)} ETH</p>
-      <p className="r-pill" data-testid="result-verdict">{f.fee > 0n ? `Beat a plain swap by ${up !== null ? `+${up.toFixed(1)} bps` : 'a margin'} · fee ${usdc(f.fee, 4)} USDC` : "Didn't beat a plain swap · fee waived"}</p>
+      <p className="r-pill" data-testid="result-verdict">{verdictOf(f)}</p>
+      {guarantee !== null && guarantee > 0n && <p className="r-pill r-guar" data-testid="result-guarantee"><Icon name="shield" size={16} />Guarantee paid +{usdc(guarantee, 4)} USDC</p>}
     </> : <>
       <p className="r-big r-refused">Refused</p>
       <p className="r-sub">{REASON_TEXT[String(f.reason)] ?? f.reason}</p>
       <p className="r-pill" data-testid="result-verdict">{eth(f.ethIn)} ETH {f.refundEscrowed ? 'held for claimRefund()' : 'refunded in the same transaction'}</p>
     </>}
-    <p className="r-tx">block {String(f.blockNumber)} · <Tx hash={f.txHash} /></p>
+    <div className="r-foot"><p className="r-tx">block {String(f.blockNumber)} · <Tx hash={f.txHash} /></p><Share f={f} label={label} /></div>
   </aside>;
 }
 
@@ -165,9 +190,22 @@ function lines(p: AgentProof) {
   };
 }
 
-function Agent() {
+function Agent({ onCreated }: { onCreated: () => void }) {
   const { runs, endpoint, refresh, setRuns } = useAgentRuns();
+  const [mode, setMode] = useState<'swap' | 'create'>('swap');
   const [q, setQ] = useState('swap 0.008 ETH to USDC');
+  const [cq, setCq] = useState('a strategy that swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%');
+  const [created, setCreated] = useState<any | null>(null);
+  async function create() {
+    setBusy(true); setErr(''); setCreated(null);
+    try {
+      const r = await fetch('/api/agent/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: cq }) });
+      if (r.status === 404) throw new Error('The agent endpoint has no /create yet. Restart pnpm --dir agent serve once it lands.');
+      const j = await r.json();
+      if (!r.ok || j.ok === false || j.error) throw new Error(j.error || 'create failed');
+      setCreated(j.result ?? j.proof?.result ?? j); onCreated();
+    } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
+  }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const latest = runs[0];
@@ -186,13 +224,25 @@ function Agent() {
   return <section className="sec" id="agent">
     <h2>Ask the agent</h2>
     <p className="muted">An AI agent reads every name over MCP, skips the ones that can't take your amount, and pays the one that beats a plain swap most often.</p>
-    <div className="ask">
+    <div className="seg" role="tablist" aria-label="Agent mode">
+      <button role="tab" aria-selected={mode === 'swap'} data-testid="agent-mode-swap" onClick={() => setMode('swap')}>Swap</button>
+      <button role="tab" aria-selected={mode === 'create'} data-testid="agent-mode-create" onClick={() => setMode('create')}>Create a strategy</button>
+    </div>
+    {mode === 'swap' ? <div className="ask">
       <input data-testid="agent-input" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Ask the agent" />
       <button className="btn" data-testid="agent-run" disabled={busy || endpoint !== 'up'} onClick={run}>{busy ? 'Running…' : 'Run'}</button>
-    </div>
+    </div> : <div className="ask">
+      <input data-testid="agent-create-input" value={cq} onChange={(e) => setCq(e.target.value)} aria-label="Describe a strategy" />
+      <button className="btn" data-testid="agent-create-run" disabled={busy || endpoint !== 'up'} onClick={create}>{busy ? 'Creating…' : 'Create'}</button>
+    </div>}
+    {mode === 'create' && created && <div className="created" data-testid="agent-create-result">
+      <b>{created.name ?? created.ensName ?? 'New strategy'}</b>
+      {created.records && <dl className="recs">{Object.entries(created.records as Record<string, string>).filter(([, v]) => v).slice(0, 8).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      {(created.txHash ?? created.tx) && <Tx hash={created.txHash ?? created.tx} />}
+    </div>}
     {endpoint === 'down' && <p className="muted small">The agent runs on your machine: start <code>pnpm --dir agent serve</code> to run it here. Showing the latest recorded run.</p>}
     {err && <p className="err" role="alert">{err}</p>}
-    {l && <ol className="tl" data-testid="agent-timeline">
+    {mode === 'swap' && l && <ol className="tl" data-testid="agent-timeline">
       <li>{l.considered}</li>
       <li>{l.skipped}</li>
       <li className="tl-chose">{l.chose}</li>
@@ -214,10 +264,19 @@ export default function App() {
   const [mine, setMine] = useState<Fill | null>(null);
   const [dots, setDots] = useState<Dot[]>(['idle', 'idle', 'idle', 'idle', 'idle']);
   const [sheet, setSheet] = useState<string | null>(null);
+  const [guar, setGuar] = useState<Record<string, Guarantee>>({});
+  const [shared, setShared] = useState<Fill | null>(null);
+  const [guarAmt, setGuarAmt] = useState<bigint | null>(null);
+  useEffect(() => { if (dep && st.data) readGuarantees(dep, st.data).then(setGuar).catch(() => {}); }, [st.data]);
+  useEffect(() => { // a shared receipt link: ?tx=0x...
+    const h = new URLSearchParams(location.search).get('tx');
+    if (h && /^0x[0-9a-fA-F]{64}$/.test(h)) receiptByHash(h as Hex).then((r) => { if (r.fill) { setShared(r.fill); setGuarAmt(r.guarantee); } }).catch(() => {});
+  }, []);
   useEffect(() => { if (!sel && st.data?.length) setSel(st.data[0].label); }, [st.data, sel]);
-  const shown = mine ?? (audit.data?.length ? audit.data[audit.data.length - 1] : null);
+  const shown = mine ?? shared ?? (audit.data?.length ? audit.data[audit.data.length - 1] : null);
   const labelOf = (r: string) => st.data?.find((s) => s.address.toLowerCase() === r.toLowerCase())?.label ?? null;
   useEffect(() => { if (shown && !busy) setDots(dotsFor(shown)); }, [shown?.txHash]);
+  useEffect(() => { if (shown) receiptByHash(shown.txHash).then((r) => setGuarAmt(r.guarantee)).catch(() => setGuarAmt(null)); }, [shown?.txHash]);
   const s = st.data?.find((x) => x.label === sel) ?? null;
   let wei: bigint | null = null; try { wei = amt && Number(amt) > 0 ? parseEther(amt) : null; } catch { wei = null; }
 
@@ -266,7 +325,7 @@ export default function App() {
           {msg && <p className="err" role="alert">{msg}</p>}
           <Progress dots={dots} />
         </div>
-        <ResultCard f={shown} label={shown ? labelOf(shown.router) : null} own={!!mine} />
+        <ResultCard f={shown} label={shown ? labelOf(shown.router) : null} own={!!mine} guarantee={guarAmt} />
       </section>
 
       <section className="sec" id="strategies">
@@ -280,14 +339,14 @@ export default function App() {
                 <span className="r-cell" data-k="Win rate">{pct(x.score?.winRate)}{x.score && <small> of {x.score.executions}</small>}</span>
                 <span className="r-cell" data-k="Fee cap">{x.feeBps ?? '?'} bps</span>
                 <span className="r-cell" data-k="Max">{x.maxEth !== null ? `${eth(x.maxEth)} ETH` : '?'}</span>
-                <span className="r-badges">{x.demoted ? <span className="badge b-bad">Demoted</span> : null}<span className={`badge ${x.trust === 'guarded' ? 'b-ok' : 'b-warn'}`}>{x.trust === 'guarded' ? 'Guarded' : 'Creator-controlled'}</span></span>
+                <span className="r-badges">{guar[x.label]?.on && <span className="badge b-guar" data-testid={`guarantee-badge-${x.label}`} title="Never worse than a plain swap"><Icon name="shield" size={12} />Never worse than a plain swap{guar[x.label]?.bond ? ` · bond ${guar[x.label]!.bond}` : ''}</span>}{x.demoted ? <span className="badge b-bad">Demoted</span> : null}<span className={`badge ${x.trust === 'guarded' ? 'b-ok' : 'b-warn'}`}>{x.trust === 'guarded' ? 'Guarded' : 'Creator-controlled'}</span></span>
               </button>
               <button className="more" data-testid={`row-menu-${x.label}`} aria-label={`More for ${x.label}`} onClick={() => setSheet(x.label)}>⋯</button>
             </li>)}
           </ul>}
       </section>
 
-      <Agent />
+      <Agent onCreated={st.reload} />
     </main>
     <footer className="foot">Sepolia testnet · every number here is read from the chain · <a href={dep?.names ? addrUrl(dep.names) : '#'} target="_blank" rel="noreferrer">resolver</a></footer>
     {sheet && st.data?.find((x) => x.label === sheet) && <Sheet s={st.data.find((x) => x.label === sheet)!} wallet={wallet} onClose={() => setSheet(null)} onChanged={st.reload} />}
