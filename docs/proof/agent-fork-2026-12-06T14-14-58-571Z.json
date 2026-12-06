@@ -1,0 +1,35 @@
+{
+  "tool": "fork",
+  "at": "2026-12-06T14:14:58.573Z",
+  "args": {
+    "name": "tight-guard",
+    "newLabel": "agent-guard",
+    "overrides": {
+      "maxEth": "0.008",
+      "feeBps": "20"
+    }
+  },
+  "result": {
+    "forkedFrom": "tight-guard.send2trade.eth",
+    "name": "agent-guard.send2trade.eth",
+    "router": "0x5167b92b0524e4b59D655a4f3aE29d4312036bb2",
+    "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+    "txHash": "0x85e3ad317f89a6cfceacd8ad624f0bfea8ee8bc842cce02813a520be12451528",
+    "explorer": "https://sepolia.etherscan.io/tx/0x85e3ad317f89a6cfceacd8ad624f0bfea8ee8bc842cce02813a520be12451528",
+    "records": {
+      "description": "Fork of tight-guard.send2trade.eth. ETH to USDC on the Uniswap v4 0.01% pool with a tight 0.01 ETH cap. Oversized sends are refunded in the same tx.",
+      "s2t.maxEth": "0.008",
+      "s2t.feeBps": "20",
+      "s2t.maxSlippageBps": "50",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.tokenOut": "USDC",
+      "s2t.paused": "",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "s2t.executions": "0",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "0",
+      "s2t.volumeOut": "0",
+      "s2t.forkOf": "tight-guard.send2trade.eth"
+    }
+  }
+}
