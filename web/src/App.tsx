@@ -13,6 +13,8 @@ const HAS_BENCH = routerAbi.some((x: any) => x.type === 'event' && (x.name === '
 const usdc = (x: bigint | null | undefined, d = 2) => (x === null || x === undefined ? '…' : Number(formatUnits(x, 6)).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const eth = (x: bigint | null | undefined) => (x === null || x === undefined ? '…' : formatEther(x));
 const bps = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : `${x > 0 ? '+' : ''}${x.toFixed(1)} bps`);
+/** Price vs the Chainlink reference. The Sepolia pools trade far from Chainlink, so big gaps are shown as a ratio. */
+const vsOracle = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : Math.abs(x) > 2000 ? `${(1 + x / 10_000).toFixed(1)}× Chainlink` : bps(x));
 const pct = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : `${Math.round(x * 100)}%`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const POLICY_REASONS = ['PAUSED', 'OVER_MAX_ETH', 'DAILY_CAP', 'ORACLE_STALE', 'POLICY_UNREADABLE'];
@@ -45,7 +47,7 @@ function MarketBar({ strategies, fills }: { strategies: Strategy[] | null; fills
         {cell('Rejected + refunded', sc ? <span className="down">{sc.rejected}</span> : '…')}
         {cell('Volume', sc ? `${Number(sc.volumeEth).toFixed(4)} ETH` : '…')}
         {cell('Wins vs plain swap', sc ? (sc.winRate === null ? 'n/a' : `${sc.wins}/${sc.allowed} · ${pct(sc.winRate)}`) : '…')}
-        {cell('Avg vs Chainlink', sc ? bps(sc.avgQualityBps) : '…')}
+        {cell('Pool vs Chainlink', sc ? vsOracle(sc.avgQualityBps) : '…')}
         {dep.names && <div className="mb-cell"><span>Resolver</span><b><a href={addrUrl(dep.names)} target="_blank" rel="noreferrer">{shortHex(dep.names)} <Icon name="external" size={11} /></a></b></div>}
       </>}
     </div>
@@ -77,13 +79,13 @@ function StrategyCard({ s, fills, selected, onSelect, onXray }: { s: Strategy; f
     </header>
     <p className="scard-desc">{s.description || <span className="dim">No description record</span>}</p>
     <dl className="scard-grid">
-      <div><dt>Fee</dt><dd className="mono">{s.feeBps ?? '?'} bps</dd></div>
+      <div><dt>Fee cap (on uplift only)</dt><dd className="mono">{s.feeBps ?? '?'} bps</dd></div>
       <div><dt>Max per send</dt><dd className="mono">{s.maxEth !== null ? `${eth(s.maxEth)} ETH` : '?'}</dd></div>
       <div><dt>Daily cap</dt><dd className="mono">{s.dailyCap !== null ? `${eth(s.dailyCap)} ETH` : '?'}</dd></div>
       <div><dt>Slippage cap</dt><dd className="mono">{s.slippageBps ?? '?'} bps</dd></div>
       <div><dt>Win rate vs plain swap</dt><dd className="mono">{HAS_BENCH || s.score ? pct(win) : 'n/a'}</dd></div>
       <div><dt>Avg uplift</dt><dd className={`mono ${uplift && uplift > 0 ? 'up' : uplift && uplift < 0 ? 'down' : ''}`}>{HAS_BENCH || s.score ? bps(uplift) : 'n/a'}</dd></div>
-      <div><dt>Fees charged / waived</dt><dd className="mono">{Number(sc.feesPaidEth).toFixed(6)} ETH / {sc.feesWaived}</dd></div>
+      <div><dt>Fees charged / waived</dt><dd className="mono">{usdc(sc.feesPaid, 4)} USDC / {sc.feesWaived}×</dd></div>
       <div><dt>Executed / rejected</dt><dd className="mono"><span className="up">{s.executions}</span> / <span className="down">{s.rejections}</span></dd></div>
     </dl>
     <div className="scard-acts">
@@ -128,10 +130,10 @@ function stepsFromFill(f: Fill, s: Strategy | undefined, names: Record<string, s
   return [
     { key: 'caller', title: 'Caller', status: 'ok', detail: <>{names[f.sender] ?? shortHex(f.sender)} sent <b>{eth(f.ethIn)} ETH</b></> },
     { key: 'ens', title: 'ENS read', status: 'ok', detail: <>{s?.name ?? shortHex(f.router)} → router {shortHex(f.router)}</> },
-    { key: 'policy', title: 'Policy', status: policyBad ? 'bad' : 'ok', detail: policyBad ? <b className="down">{f.reason}</b> : <>passed · fee {s?.feeBps ?? '?'} bps · max {s?.maxEth !== null && s ? eth(s.maxEth) : '?'} ETH</> },
-    { key: 'uniswap', title: 'Uniswap v4', status: policyBad ? 'skip' : swapBad ? 'bad' : 'ok', detail: policyBad ? 'not reached' : swapBad ? <b className="down">swap below the price floor, reverted</b> : <><b>{usdc(f.amountOut)} USDC</b> · Chainlink {usdc(f.oracleOut)} ({bps(qualityBps(f))})</> },
+    { key: 'policy', title: 'Policy', status: policyBad ? 'bad' : 'ok', detail: policyBad ? <b className="down">{f.reason}</b> : <>passed · fee cap {s?.feeBps ?? '?'} bps · max {s?.maxEth !== null && s ? eth(s.maxEth) : '?'} ETH</> },
+    { key: 'uniswap', title: 'Uniswap v4', status: policyBad ? 'skip' : swapBad ? 'bad' : 'ok', detail: policyBad ? 'not reached' : swapBad ? <b className="down">swap below the price floor, reverted</b> : <><b>{usdc(f.amountOut)} USDC</b> · Chainlink ref {usdc(f.oracleOut)} ({vsOracle(qualityBps(f))})</> },
     { key: 'bench', title: 'Beat plain swap?', status: f.kind !== 'executed' ? 'skip' : f.benchmarkOut === null ? 'skip' : f.feeWaived || (up !== null && up <= 0) ? 'bad' : 'ok', detail: f.kind !== 'executed' ? 'not reached' : f.benchmarkOut === null ? 'this router build emits no benchmark' : <>{usdc(f.amountOut)} vs {usdc(f.benchmarkOut)} USDC ({bps(up)}) · fee {f.feeWaived ? <b className="gold">waived</b> : <b className="up">paid</b>}</> },
-    { key: 'receipt', title: 'Receipt', status: f.kind === 'executed' ? 'ok' : 'bad', detail: <>{f.kind === 'executed' ? <>USDC to sender{f.fee > 0n && !f.feeWaived ? `, ${eth(f.fee)} ETH fee to the name owner` : ''}</> : <>{eth(f.ethIn)} ETH {f.refundEscrowed ? 'escrowed for claimRefund()' : 'refunded in the same tx'}</>} · <Tx hash={f.txHash} /></> },
+    { key: 'receipt', title: 'Receipt', status: f.kind === 'executed' ? 'ok' : 'bad', detail: <>{f.kind === 'executed' ? <>{usdc(f.amountOut - f.fee)} USDC to sender{f.fee > 0n ? `, ${usdc(f.fee, 4)} USDC fee to the name owner` : ', no fee'}</> : <>{eth(f.ethIn)} ETH {f.refundEscrowed ? 'escrowed for claimRefund()' : 'refunded in the same tx'}</>} · <Tx hash={f.txHash} /></> },
   ];
 }
 
@@ -183,7 +185,7 @@ function Ticket({ strategies, sel, setSel, wallet, onPreflight, onSent }: { stra
         {s && <dl className="summ">
           <div><dt>To</dt><dd className="mono">{s.name}</dd></div>
           <div><dt>Resolves to</dt><dd><a className="tx" href={addrUrl(s.address)} target="_blank" rel="noreferrer">{shortHex(s.address)}<Icon name="external" size={11} /></a></dd></div>
-          <div><dt>Fee</dt><dd className="mono">{s.feeBps} bps{HAS_BENCH ? ' · waived unless it beats a plain swap' : ''}</dd></div>
+          <div><dt>Fee</dt><dd className="mono">0 unless it beats a plain swap · cap {s.feeBps} bps</dd></div>
           <div><dt>You receive</dt><dd className="mono">USDC, same tx</dd></div>
         </dl>}
         <button className="btn btn-ghost btn-block" disabled={!s || !wei} onClick={() => s && wei && onPreflight(s, wei)}><Icon name="eye" size={15} />Pre-flight with preview()</button>
@@ -202,7 +204,7 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
   const sorted = [...(fills ?? [])].reverse();
   const row = (f: Fill) => <li key={`${f.txHash}${f.router}`}><button className="arow" onClick={() => onPick(f)}>
     <span className="arow-top"><b>{label(f.router)}</b><span className="mono">{eth(f.ethIn)} ETH</span></span>
-    <span className="arow-mid">{f.kind === 'executed' ? <><span className="mono up">{usdc(f.amountOut)} USDC</span><span className="mono">{bps(qualityBps(f))} vs oracle</span>{f.benchmarkOut !== null && <span className="mono">{bps(upliftBps(f))} vs plain</span>}{f.feeWaived ? <span className="ev ev-waived">fee waived</span> : f.fee > 0n ? <span className="mono dim">fee {eth(f.fee)}</span> : null}</> : <span className="ev ev-rej">{f.reason}</span>}</span>
+    <span className="arow-mid">{f.kind === 'executed' ? <><span className="mono up">{usdc(f.amountOut)} USDC</span><span className="mono dim">{vsOracle(qualityBps(f))}</span>{f.benchmarkOut !== null && <span className="mono">{bps(upliftBps(f))} vs plain</span>}{f.feeWaived ? <span className="ev ev-waived">fee waived</span> : f.fee > 0n ? <span className="mono dim">fee {usdc(f.fee, 4)} USDC</span> : null}</> : <span className="ev ev-rej">{f.reason}</span>}</span>
     <span className="arow-bot"><span className="dim">{names[f.sender] ?? shortHex(f.sender)}</span><Tx hash={f.txHash} /></span>
   </button></li>;
   return <section className="pnl bottom" id="audit" aria-label="Audit log">
@@ -217,9 +219,9 @@ function Audit({ fills, error, strategies, names, onPick }: { fills: Fill[] | nu
         <div><p className="audit-h down"><Icon name="ban" size={14} />Rejected + refunded · {sorted.filter((f) => f.kind === 'rejected').length}</p><ul className="alist">{sorted.filter((f) => f.kind === 'rejected').map(row)}{!sorted.some((f) => f.kind === 'rejected') && <li className="book-empty dim">No rejections yet</li>}</ul></div>
       </div>)}
     {tab === 'score' && <div className="tbl-wrap">{!strategies ? <State kind={dep ? 'loading' : 'setup'} title={dep ? 'Loading…' : 'Waiting for deployment'} /> : <table className="tbl">
-      <thead><tr><th>Strategy</th><th>Executed</th><th>Rejected</th><th>Success</th><th>Volume</th><th>Avg vs oracle</th><th>Win vs plain</th><th>Avg uplift</th><th>Fees paid</th><th>Waived</th></tr></thead>
+      <thead><tr><th>Strategy</th><th>Executed</th><th>Rejected</th><th>Success</th><th>Volume</th><th>vs Chainlink</th><th>Win vs plain</th><th>Avg uplift</th><th>Fees paid (USDC)</th><th>Waived</th></tr></thead>
       <tbody>{strategies.map((s) => { const sc = scorecard((fills ?? []).filter((f) => f.router.toLowerCase() === s.address.toLowerCase())); return <tr key={s.label}>
-        <td><b>{s.label}</b>{s.demoted && <small className="down">demoted</small>}</td><td className="mono up">{sc.allowed}</td><td className="mono down">{sc.rejected}</td><td className="mono">{pct(sc.successRate)}</td><td className="mono">{Number(sc.volumeEth).toFixed(4)} ETH</td><td className="mono">{bps(sc.avgQualityBps)}</td><td className="mono">{pct(s.score?.winRate ?? sc.winRate)}</td><td className="mono">{bps(s.score?.avgUpliftBps ?? sc.avgUpliftBps)}</td><td className="mono">{Number(sc.feesPaidEth).toFixed(6)}</td><td className="mono">{sc.feesWaived}</td>
+        <td><b>{s.label}</b>{s.demoted && <small className="down">demoted</small>}</td><td className="mono up">{sc.allowed}</td><td className="mono down">{sc.rejected}</td><td className="mono">{pct(sc.successRate)}</td><td className="mono">{Number(sc.volumeEth).toFixed(4)} ETH</td><td className="mono">{vsOracle(sc.avgQualityBps)}</td><td className="mono">{pct(s.score?.winRate ?? sc.winRate)}</td><td className="mono">{bps(s.score?.avgUpliftBps ?? sc.avgUpliftBps)}</td><td className="mono">{usdc(sc.feesPaid, 4)}</td><td className="mono">{sc.feesWaived}</td>
       </tr>; })}</tbody></table>}</div>}
     {tab === 'agent' && <div className="tbl-wrap">{!agentRuns.length ? <State kind="empty" title="No client-agent runs recorded yet">Run <code>pnpm --dir agent agent 0.003</code>; each run is saved to docs/proof/agent-*.json and shows up here after a rebuild.</State> : <table className="tbl">
       <thead><tr><th>When (UTC)</th><th>Request</th><th>Mode</th><th>Paid</th><th>Result</th><th>Tx</th></tr></thead>
@@ -261,10 +263,10 @@ export default function App() {
       set(1, { status: 'ok', detail: <>resolver {shortHex(fresh.resolver)} · addr → {shortHex(fresh.address)} · maxEth {fresh.records['s2t.maxEth'] || '?'} · fee {fresh.records['s2t.feeBps'] || '?'} bps</> });
       set(2, { status: 'run' }); const p = await preview(client, dep!, fresh, wei, wallet.account ?? undefined); await sleep(250);
       const ok = p.reason === 'OK';
-      set(2, { status: ok ? 'ok' : 'bad', detail: ok ? <>preview(): OK · fee {eth(p.fee)} ETH</> : <b className="down">preview(): {p.reason}</b> });
-      set(3, ok ? { status: 'ok', detail: <>floor {usdc(p.minOut)} USDC · expect ~{usdc(p.expectedOut)} at spot</> } : { status: 'skip', detail: 'not reached' });
+      set(2, { status: ok ? 'ok' : 'bad', detail: ok ? <>preview(): OK · policy from ENS passed</> : <b className="down">preview(): {p.reason}</b> });
+      set(3, ok ? { status: 'ok', detail: <>floor {usdc(p.minOut)} USDC · ~{usdc(p.expectedOut)} USDC to you at spot</> } : { status: 'skip', detail: 'not reached' });
       await sleep(250);
-      set(4, ok ? { status: 'skip', detail: HAS_BENCH ? 'decided at execution: the fee is waived unless the output beats a plain swap' : 'this router build has no benchmark' } : { status: 'skip', detail: 'not reached' });
+      set(4, ok ? { status: p.fee > 0n ? 'ok' : 'skip', detail: p.fee > 0n ? <>at today's mid prices: yes · fee {usdc(p.fee, 4)} USDC (half the uplift, capped)</> : <>at today's mid prices: no · fee would be waived</> } : { status: 'skip', detail: 'not reached' });
       set(5, { status: ok ? (p.gasOk === false ? 'bad' : 'ok') : 'bad', detail: ok ? (p.gasOk === false ? <>simulation fails: {p.gasError}</> : 'would swap and send USDC back in the same tx') : `would refund ${eth(wei)} ETH in the same tx` });
     } catch (e: any) { set(1, { status: 'bad', detail: e?.shortMessage || e?.message || String(e) }); }
   }

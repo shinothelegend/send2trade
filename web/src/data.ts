@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createWalletClient, custom, getAddress, type Address, type Hex, type Log, type WalletClient } from 'viem';
 import { sepolia } from 'viem/chains';
 import {
-  PUBLIC_RPC, foldLogs, history, listStrategies, normalizeDeployment, primaryName, publicClient, routerAbi,
+  PUBLIC_RPC, foldLogs, history, startBlock, listStrategies, normalizeDeployment, primaryName, publicClient, routerAbi,
   type Deployment, type Fill, type Strategy,
 } from '../../agent/src/core';
 
@@ -51,7 +51,7 @@ export function useAudit(dep: Deployment | null, routers: Address[], onNew?: (f:
     (async () => {
       try {
         const head = await client.getBlockNumber();
-        const fills = await history(client, routers, dep.fromBlock);
+        const fills = await history(client, routers, await startBlock(client, dep));
         if (stop) return;
         last.current = head;
         setSt({ data: fills, error: '', loading: false });
