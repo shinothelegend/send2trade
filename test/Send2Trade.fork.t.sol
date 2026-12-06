@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
-import {IPoolManager, IStateView, IERC20Min} from "../src/V4.sol";
+import {PoolKey, IPoolManager, IStateView, IERC20Min} from "../src/V4.sol";
 import {StrategyRouter, IENSv2Registry, IAggregatorV3} from "../src/StrategyRouter.sol";
 import {IStrategyRouter} from "../src/IStrategyRouter.sol";
 import {Send2TradeNames} from "../src/Send2TradeNames.sol";
@@ -83,7 +83,7 @@ contract Send2TradeForkTest is Test {
         parentDns = names.parentDns();
         _registerParent();
         vm.startPrank(creator);
-        ethToUsdc = payable(names.createStrategy("eth-to-usdc", Sepolia.USDC, 500, _recs("0.02", "30", "100", "0.1")));
+        ethToUsdc = payable(names.createStrategy("eth-to-usdc", Sepolia.USDC, 0, _recs("0.02", "30", "100", "0.1")));
         tightGuard = payable(names.createStrategy("tight-guard", Sepolia.USDC, 100, _recs("0.01", "10", "50", "0.1")));
         fastLane = payable(names.createStrategy("fast-lane", Sepolia.USDC, 3000, _recs("0.005", "5", "50", "0.1")));
         vm.stopPrank();
@@ -218,6 +218,58 @@ contract Send2TradeForkTest is Test {
         _send(user, ethToUsdc, 0.005 ether);
         assertEq(_usdc(creator), creatorBefore, "old owner earns nothing");
         if (StrategyRouter(ethToUsdc).wins() == 1) assertGt(_usdc(buyer), 0, "new owner earns the fee");
+    }
+
+    // ---------------------------------------------------------------- auto tier + forks
+
+    function test_autoTierPicksTheBestQuotedPool() public {
+        StrategyRouter r = StrategyRouter(ethToUsdc);
+        (PoolKey memory best, uint256 q) = r.bestPool(0.002 ether);
+        uint24[4] memory fees = [uint24(100), 500, 3000, 10000];
+        int24[4] memory sp = [int24(1), 10, 60, 200];
+        for (uint256 i; i < 4; i++) {
+            assertGe(q, r.quoteInRange(PoolKey(address(0), Sepolia.USDC, fees[i], sp[i], address(0)), 0.002 ether));
+        }
+        vm.expectEmit(false, false, false, true, ethToUsdc);
+        emit StrategyRouter.TierChosen(best.fee, q);
+        _send(user, ethToUsdc, 0.002 ether);
+        // the in-range quote is exact unless the swap crosses a tick boundary
+        assertApproxEqRel(r.volumeOut(), q, 0.001e18);
+    }
+
+    function test_forkCopiesPolicyAndPaysParentRoyalty() public {
+        address forker = makeAddr("forker");
+        vm.prank(forker);
+        address payable fork = payable(names.forkStrategy("eth-to-usdc", "my-fork", "0.015", "", ""));
+        bytes32 fn = names.nodeOf("my-fork");
+        assertEq(names.ownerOfNode(fn), forker);
+        assertEq(names.parentOf(fn), names.nodeOf("eth-to-usdc"));
+        assertEq(names.text(fn, "s2t.maxEth"), "0.015", "override");
+        assertEq(names.text(fn, "s2t.feeBps"), "30", "copied");
+        assertEq(names.text(fn, "s2t.forkOf"), string.concat("eth-to-usdc.", PARENT, ".eth"));
+        assertEq(StrategyRouter(fork).poolFee(), 0, "same pool setting as the parent");
+
+        uint256 c0 = _usdc(creator);
+        uint256 f0 = _usdc(forker);
+        _send(user, fork, 0.002 ether);
+        StrategyRouter r = StrategyRouter(fork);
+        uint256 fee = (_usdc(creator) - c0) + (_usdc(forker) - f0);
+        if (r.wins() == 1) {
+            assertGt(fee, 0);
+            assertEq(_usdc(creator) - c0, fee * 2000 / 10_000, "20% royalty to the parent's owner");
+            assertEq(_usdc(forker) - f0, fee - fee * 2000 / 10_000, "80% to the fork's owner");
+        } else {
+            assertEq(fee, 0, "no uplift, no fee, no royalty");
+        }
+    }
+
+    function test_forkOverridesRespectHardCaps() public {
+        vm.expectRevert(abi.encodeWithSelector(Send2TradeNames.BadOverride.selector, "s2t.feeBps"));
+        names.forkStrategy("eth-to-usdc", "greedy", "", "500", "");
+        vm.expectRevert(abi.encodeWithSelector(Send2TradeNames.BadOverride.selector, "s2t.maxEth"));
+        names.forkStrategy("eth-to-usdc", "whale", "5", "", "");
+        vm.expectRevert(Send2TradeNames.UnknownName.selector);
+        names.forkStrategy("nope", "x", "", "", "");
     }
 
     // ---------------------------------------------------------------- red
