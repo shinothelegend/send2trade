@@ -13,7 +13,7 @@ const usdcStr = (raw: string) => `${(Number(raw) / 1e6).toLocaleString('en-US', 
 import { client } from './data';
 
 export const GUARANTEE_KEYS = ['s2t.guaranteed', 's2t.bond', 's2t.minUsdcPerEth'];
-export type Guarantee = { on: boolean; bond: string | null; limit: string | null };
+export type Guarantee = { on: boolean; bond: string | null; limit: string | null; limitRaw: string | null };
 
 /** Reads s2t.guaranteed (+ bond size, whichever key the contracts use) for every strategy. */
 export async function readGuarantees(dep: Deployment, list: Strategy[]): Promise<Record<string, Guarantee>> {
@@ -24,8 +24,8 @@ export async function readGuarantees(dep: Deployment, list: Strategy[]): Promise
       const on = text['s2t.guaranteed'] === '1' || text['s2t.guaranteed'] === 'true';
       const bond = /^\d+$/.test(text['s2t.bond'] ?? '') ? usdcStr(text['s2t.bond']) : null; // raw USDC base units
       const limit = /^\d+$/.test(text['s2t.minUsdcPerEth'] ?? '') && text['s2t.minUsdcPerEth'] !== '0' ? usdcStr(text['s2t.minUsdcPerEth']).replace(' USDC', '') : null;
-      out[s.name] = { on, bond, limit };
-    } catch { out[s.name] = { on: false, bond: null, limit: null }; }
+      out[s.name] = { on, bond, limit, limitRaw: limit ? text['s2t.minUsdcPerEth'] : null };
+    } catch { out[s.name] = { on: false, bond: null, limit: null, limitRaw: null }; }
   }));
   return out;
 }

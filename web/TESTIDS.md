@@ -31,7 +31,7 @@ One page. All ids are stable `data-testid` values.
 | Agent mode tabs | `agent-mode-swap`, `agent-mode-create` | |
 | Create-by-chat input / button / result | `agent-create-input`, `agent-create-run`, `agent-create-result` | POST /api/agent/create |
 | Guarantee-build rows | `strategy-row-g-<label>`, `guarantee-badge-g-<label>` | names under s2t-guarantee.eth (bond shown in USDC) |
-| Limit badge | `limit-badge-<label>` | when ENS `s2t.minUsdcPerEth` is set |
+| Limit badge | `limit-badge-<label>` | when ENS `s2t.minUsdcPerEth` is set; the sheet then also has `edit-minUsdcPerEth` (owner) |
 | Agent on-chain note | `agent-note` | when a run has `noteTx` / `summary` |
 
 Shared receipt: open `/?tx=<hash>`; e.g. the live guarantee top-up `/?tx=0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f` shows `result-guarantee`.

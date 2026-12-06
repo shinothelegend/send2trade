@@ -95,15 +95,17 @@ function Picker({ list, sel, setSel }: { list: Strategy[]; sel: string; setSel: 
 }
 
 /* ---------------- side sheet: records, pay link, edit policy, fork ---------------- */
-const KEY_LABEL: Record<string, string> = { 's2t.maxEth': 'Max per send (ETH)', 's2t.feeBps': 'Fee cap (bps)', 's2t.maxSlippageBps': 'Slippage cap (bps)' };
+const KEY_LABEL: Record<string, string> = { 's2t.minUsdcPerEth': 'Limit: min USDC per ETH (base units)', 's2t.maxEth': 'Max per send (ETH)', 's2t.feeBps': 'Fee cap (bps)', 's2t.maxSlippageBps': 'Slippage cap (bps)' };
 const short = (k: string) => k.replace('s2t.', '');
 
-function EditPolicy({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone: () => void }) {
-  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(EDITABLE_KEYS.map((k) => [k, s.records[k] ?? ''])));
+function EditPolicy({ s, wallet, onDone, limitRaw }: { s: Strategy; wallet: Wallet; onDone: () => void; limitRaw: string | null }) {
+  const keys: string[] = limitRaw !== null ? [...EDITABLE_KEYS, 's2t.minUsdcPerEth'] : [...EDITABLE_KEYS];
+  const current = (k: string) => (k === 's2t.minUsdcPerEth' ? limitRaw ?? '' : s.records[k] ?? '');
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(keys.map((k) => [k, current(k)])));
   const [busy, setBusy] = useState(''); const [err, setErr] = useState('');
   const [done, setDone] = useState<{ txHash: string; readBack: Record<string, string> } | null>(null);
   const isOwner = !!wallet.account && !!s.owner && wallet.account.toLowerCase() === s.owner.toLowerCase();
-  const changes = Object.fromEntries(Object.entries(vals).filter(([k, v]) => v.trim() !== (s.records[k] ?? '')));
+  const changes = Object.fromEntries(Object.entries(vals).filter(([k, v]) => v.trim() !== current(k)));
   const errors = Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, validatePolicy(k, v)]));
   async function save() {
     if (!wallet.wallet) return; setErr(''); setDone(null);
@@ -113,7 +115,7 @@ function EditPolicy({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone
   return <section className="sh-sec">
     <h3>Edit policy</h3>
     {!isOwner && <p className="muted">Only the owner of this name ({s.owner ? shortHex(s.owner) : '?'}) can edit. {!wallet.account && <button className="link" onClick={wallet.connect}>Connect wallet</button>}</p>}
-    {EDITABLE_KEYS.map((k) => <label key={k} className="field"><span>{KEY_LABEL[k]}</span>
+    {keys.map((k) => <label key={k} className="field"><span>{KEY_LABEL[k]}</span>
       <input data-testid={`edit-${short(k)}`} inputMode="decimal" value={vals[k]} disabled={!isOwner || !!busy} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} />
       {errors[k] && <small className="warn">{errors[k]}</small>}</label>)}
     <button className="btn" data-testid="edit-save" disabled={!isOwner || Object.values(errors).some(Boolean) || !Object.keys(changes).length || !!busy} onClick={save}>{busy || 'Save to ENS'}</button>
@@ -145,7 +147,7 @@ function ForkPanel({ s, wallet, onDone }: { s: Strategy; wallet: Wallet; onDone:
   </section>;
 }
 
-function Sheet({ s, wallet, onClose, onChanged }: { s: Strategy; wallet: Wallet; onClose: () => void; onChanged: () => void }) {
+function Sheet({ s, wallet, onClose, onChanged, limitRaw }: { s: Strategy; wallet: Wallet; onClose: () => void; onChanged: () => void; limitRaw: string | null }) {
   const [qr, setQr] = useState('');
   const link = eip681(s.name, s.maxEth && s.maxEth < 10n ** 15n ? s.maxEth : 10n ** 15n);
   useEffect(() => { QRCode.toDataURL(link, { margin: 1, width: 160 }).then(setQr).catch(() => setQr('')); }, [link]);
@@ -154,7 +156,7 @@ function Sheet({ s, wallet, onClose, onChanged }: { s: Strategy; wallet: Wallet;
     <aside className="sheet" data-testid="sheet" role="dialog" aria-modal="true" aria-label={s.name} onClick={(e) => e.stopPropagation()}>
       <header className="sh-head"><div><b>{s.label}</b><small>.{dep!.parent}</small></div><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button></header>
       {s.forkOf && <p className="muted">Forked from {s.forkOf}</p>}
-      <EditPolicy s={s} wallet={wallet} onDone={onChanged} />
+      <EditPolicy s={s} wallet={wallet} onDone={onChanged} limitRaw={limitRaw} />
       <ForkPanel s={s} wallet={wallet} onDone={onChanged} />
       <section className="sh-sec">
         <h3>ENS records</h3>
@@ -363,6 +365,6 @@ export default function App() {
       <Agent onCreated={st.reload} />
     </main>
     <footer className="foot">Sepolia testnet · every number here is read from the chain · <a href={dep?.names ? addrUrl(dep.names) : '#'} target="_blank" rel="noreferrer">resolver</a></footer>
-    {sheet && st.data?.find((x) => x.label === sheet) && <Sheet s={st.data.find((x) => x.label === sheet)!} wallet={wallet} onClose={() => setSheet(null)} onChanged={st.reload} />}
+    {sheet && st.data?.find((x) => x.label === sheet) && <Sheet s={st.data.find((x) => x.label === sheet)!} wallet={wallet} onClose={() => setSheet(null)} onChanged={() => { st.reload(); if (dep && st.data) readGuarantees(dep, st.data).then((g) => setGuar((x) => ({ ...x, ...g }))).catch(() => {}); }} limitRaw={guar[st.data.find((x) => x.label === sheet)!.name]?.limitRaw ?? null} />}
   </div>;
 }
