@@ -9,7 +9,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEther } from 'viem';
-import { AGENT_DIR, REPO, anthropicKey } from './node.js';
+import { AGENT_DIR, REPO, anthropicKey, clients } from './node.js';
+import { publishNote, summarize } from './notes.js';
 
 const args = process.argv.slice(2).filter((a) => a !== '--');
 const dry = args.includes('--dry');
@@ -46,6 +47,23 @@ function saveProof(extra: Record<string, unknown>) {
   
 }
 
+/** Publishes the decision note on-chain (live runs only), then writes the proof with noteTx + summary + full reasoning. */
+async function finish(extra: Record<string, unknown>, why: string) {
+  const picked = (extra.picked as string | null) ?? null;
+  const fullReasoning = notes.join('\n\n');
+  const summary = summarize(trace, picked, why);
+  let note: Record<string, unknown> = { summary, fullReasoning };
+  if (!dry && extra.txHash) {
+    try {
+      const { client } = clients();
+      const n = await publishNote(client, `${request}|${extra.txHash}`, summary, fullReasoning);
+      note = { ...note, ...n };
+      log(`${c.g}note${c.x} ${n.noteExplorer}`);
+    } catch (e) { note.noteError = (e as Error).message; log(`${c.r}note failed: ${(e as Error).message}${c.x}`); }
+  }
+  saveProof({ ...extra, ...note });
+}
+
 async function ruleAgent(ethStr: string) {
   const wei = parseEther(ethStr);
   log(`${c.b}Client agent: swap ${ethStr} ETH via the best Send2Trade strategy${c.x}`);
@@ -74,7 +92,7 @@ async function ruleAgent(ethStr: string) {
   const ex = await call('execute', { name: best.s.name, eth: ethStr });
   if (!ex.ok) throw new Error(ex.text);
   log(`${ex.data.status === 'executed' ? c.g : c.y}${ex.data.status}${c.x} ${ex.data.usdcOut ? `${ex.data.usdcOut} USDC` : ''} ${ex.data.fee ? `fee ${ex.data.fee}` : ''} ${ex.data.reason ?? ''}\n  ${ex.data.explorer}`);
-  saveProof({ picked: best.s.name, txHash: ex.data.txHash, status: ex.data.status, explorer: ex.data.explorer });
+  await finish({ picked: best.s.name, txHash: ex.data.txHash, status: ex.data.status, explorer: ex.data.explorer }, `rule: not demoted, best win rate ${best.win < 0 ? 'n/a' : best.win} then guaranteed ${best.g ? 'yes' : 'no'}, uplift ${best.up < -1e8 ? 'n/a' : best.up} bps, fee cap ${best.fee} bps`);
 }
 
 async function llmAgent() {
@@ -108,7 +126,8 @@ Selection rule: call list_strategies; skip paused strategies and any whose maxEt
     messages.push({ role: 'user', content: results });
   }
   const ex = trace.find((t) => t.tool === 'execute' && !t.isError) as any;
-  saveProof({ model, picked: ex?.args?.name ?? null, txHash: ex?.result?.txHash, status: ex?.result?.status, explorer: ex?.result?.explorer });
+  const lastText = notes[notes.length - 1] ?? '';
+  await finish({ model, picked: ex?.args?.name ?? null, txHash: ex?.result?.txHash, status: ex?.result?.status, explorer: ex?.result?.explorer }, lastText.replace(/\s+/g, ' ').slice(0, 300));
 }
 
 try {

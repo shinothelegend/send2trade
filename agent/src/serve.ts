@@ -18,7 +18,7 @@ let running = false;
 
 function runs(re = /^agent-(?!create-).*\.json$/) {
   return readdirSync(proofDir).filter((f) => re.test(f)).sort().reverse()
-    .map((f) => ({ file: f, ...JSON.parse(readFileSync(join(proofDir, f), 'utf8')) }));
+    .map((f) => { const j = JSON.parse(readFileSync(join(proofDir, f), 'utf8')); return { file: f, noteTx: j.noteTx ?? null, summary: j.summary ?? null, ...j }; });
 }
 
 const server = createServer(async (req, res) => {

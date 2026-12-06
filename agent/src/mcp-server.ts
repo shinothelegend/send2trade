@@ -11,7 +11,9 @@ import {
   type Strategy,
 } from './core.js';
 import { createByChat } from './create.js';
-import { clients, loadDeployment, testnetWallet } from './node.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPO, clients, loadDeployment, testnetWallet } from './node.js';
 
 const json = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x), 2);
 const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: json(v) }] });
@@ -108,6 +110,18 @@ server.registerTool('execute', {
       usdcOut: f?.kind === 'executed' ? usdc(f.amountOut) : undefined, oracleUsdc: usdc(f?.oracleOut ?? null) ?? undefined, plainSwapUsdc: usdc(f?.benchmarkOut ?? null) ?? undefined,
       fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee + f.guaranteePaid) : undefined, guaranteePaidUsdc: f?.guaranteePaid ? usdc(f.guaranteePaid) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
     });
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('list_runs', {
+  title: 'Agent decisions with on-chain notes',
+  description: 'Lists past client-agent runs from docs/proof (newest first) with the on-chain decision note: noteTx, summary (considered / skipped / why the pick) and fullHash = keccak256 of the full reasoning text saved in the proof.',
+  inputSchema: { limit: z.number().int().min(1).max(50).optional() },
+}, async ({ limit }) => {
+  try {
+    const dir = join(REPO, 'docs', 'proof');
+    const files = readdirSync(dir).filter((f) => /^agent-(?!create-|fork-).*\.json$/.test(f)).sort().reverse().slice(0, limit ?? 10);
+    return ok(files.map((f) => { const j = JSON.parse(readFileSync(join(dir, f), 'utf8')); return { file: f, at: j.at, picked: j.picked ?? null, txHash: j.txHash ?? null, status: j.status ?? null, noteTx: j.noteTx ?? null, noteExplorer: j.noteExplorer ?? null, summary: j.summary ?? null, fullHash: j.fullHash ?? null }; }));
   } catch (e) { return fail(e); }
 });
 
