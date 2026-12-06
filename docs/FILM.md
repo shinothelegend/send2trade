@@ -86,3 +86,19 @@ Word count: ~375, which is ~2:41 of speech. The tx waits (green, red, resend, ag
   - Every tx hash on screen opens on Sepolia Etherscan.
   - No key or `.env` content is visible. (The agent's `proof →` line shows a repo path; that's fine.)
 - **Upload.** Upload the video and paste its URL into README and `docs/SUBMISSION.md`.
+
+## Recorded cut (Dec 6, 2026, takes 14:24–14:39 UTC)
+
+Final film: `docs/film/send2trade.mp4` (3:30, 1920×1080) and `docs/film/send2trade-phone.mp4` (1280×720). Voice: ElevenLabs (Alice). Take index with tx hashes and UI status lines: `docs/film/takes.jsonl`. Every tx below is `status 1` on Sepolia.
+
+| Beat | What happened on chain | Tx |
+|---|---|---|
+| Green | 0.005 ETH to `eth-to-usdc` → 233.38 USDC. Beat plain swap? **No** (233.38 vs 233.39, −0.4 bps), so the fee was **waived**; the narration says so. | `0x69481259be8e20a76a2dc757072da84577f5e55c0561adcfb0170f2a9fa486f3` |
+| Red | 0.02 ETH to `tight-guard` (cap 0.01) → `OVER_MAX_ETH`, 0.02 ETH refunded in the same tx (Etherscan internal transfer back to the sender). | `0xa53fdf74385fcf8325b775e9c52099fc7ebc43aae778dea90aafc38a420210fa` |
+| Live edit | Owner wrote `s2t.maxEth = 0.03` in the Edit policy drawer (`setTexts`), read back from ENS. | `0x0fab75dca3261e4804e38eba821cbce746cf175787e199fd7e351fbfb6210c96` |
+| Resend | The same 0.02 ETH to `tight-guard` → executed, 933.45 USDC. | `0x5cc45d57b37e2d57a58d7f0bbf740fb14d1f49fe699a659653e144aba820e27e` |
+| Agent | Run agent button (Claude Haiku, live, 0.008 ETH): read 5 names from ENS, skipped `fast-lane` (maxEth 0.005 < 0.008), simulated 4, paid `eth-to-usdc-pro` (win rate 100%, +2.0 bps) → 373.35 USDC, fee waived (−2.0 bps). Proof: `docs/proof/agent-2026-12-06T14-37-09-651Z.json`. | `0xdf8b304c768cf8bcfbc29381b136fa4ff7eee904dc7fd7d424a16d9a2d7436d4` |
+| Fork | `eth-to-usdc` forked as `eth-to-usdc-film` (`forkStrategy`), read back from ENS; leaderboard shown. Royalty line on screen: `eth-to-usdc-pro` has paid its parent 0.0030 USDC. | `0x70f46d66b0e5302bd4f8ceb2de2765858eb5d805f6d5f61f9c424953a80e6528` |
+| Reset | `tight-guard` `s2t.maxEth` back to 0.01 after the takes. | `0x80710f67179eabd97bf8c979085d2a68680587e7556b3d1ac220b1481e66fe77` |
+
+Changes from the script above: `fast-lane` was **not** demoted at recording time (1 execution, 0 wins), so the film says "zero wins", not "demoted". The ENS app clip showed the name but not the `s2t.*` records, so it is not in the cut. The agent beat is the app's Run agent button, not a terminal. Long Sepolia waits are shortened with a visible caption; no on-screen output was edited.
