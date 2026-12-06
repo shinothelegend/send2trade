@@ -1,0 +1,111 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "ensVersion": "ENSv2 (Sepolia)",
+  "uniswapVersion": "v4",
+  "deployer": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+  "parent": {
+    "name": "send2trade.eth",
+    "label": "send2trade",
+    "node": "0x81f1dfaaec7165b09e810a09f842061c4471b9783a67ef4690c94a15e493c81f",
+    "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+    "resolver": "0x60d03151C4Afc6137c21F1dA650Cea8E81A2be65",
+    "registerTx": "0xcddf4c648deb985893252c97abbd186ee8a2fa56c2e37188761389e44b6d0697"
+  },
+  "contracts": {
+    "routerImplementation": {
+      "address": "0xf6De9B44025012910c5f249F2615D7D8Ef40b2fC",
+      "abi": "deployments/abi/StrategyRouter.json",
+      "tx": "0x2e06c2e11370b1e0791000e9f8bf9e32d8316f522f287de0009998619272e677"
+    },
+    "names": {
+      "address": "0x60d03151C4Afc6137c21F1dA650Cea8E81A2be65",
+      "abi": "deployments/abi/Send2TradeNames.json",
+      "tx": "0x6a93b9822f7ace61e42db38340ca0f8dc4300954cb52bd351bf10d9478a097bb",
+      "note": "resolver for send2trade.eth + subname registry + router clone factory"
+    },
+    "scoutAgent": {
+      "address": "0x1cEc667423422CDeE96eEb6a3FFCD956D7EC9D56",
+      "abi": "deployments/abi/ScoutAgent.json",
+      "tx": "0xd85909d403ea7ebfad4f60a2cffac1441f18ff6b5a4915e4ac9b2ea156a3e6b1"
+    }
+  },
+  "strategies": [
+    {
+      "name": "eth-to-usdc.send2trade.eth",
+      "label": "eth-to-usdc",
+      "router": "0xd164B9397e18692eE528a13Ac928bF17a138b43f",
+      "node": "0x3de0fd6212764781937f34ba3ed923599d69824f8d7bbdea6a8cf57a6d693335",
+      "poolFee": 500,
+      "createTx": "0xaae1ef7964213152345896ab97c13aa58907f085fbb26e9f4e757428e070825e",
+      "abi": "deployments/abi/StrategyRouter.json"
+    },
+    {
+      "name": "tight-guard.send2trade.eth",
+      "label": "tight-guard",
+      "router": "0xD2F826EA68721E72288ea928Abc6A2Af9C98811a",
+      "node": "0x115d07f3d618495919469c2148fc7fc4d6c9d26a856b6c022b8a89f700ca4405",
+      "poolFee": 100,
+      "createTx": "0x7a175ee8340f61162c04f9e7a82929693f7b8d62ee25f79a9bf312728a845ac0",
+      "abi": "deployments/abi/StrategyRouter.json"
+    },
+    {
+      "name": "fast-lane.send2trade.eth",
+      "label": "fast-lane",
+      "router": "0xe687d751c3F2C5c2eB76DAd9d869F14B810aCd57",
+      "node": "0xd4965bccecfbf574258507407f83e751780eccd1dc7fbeeba73369fc0aba82f0",
+      "poolFee": 3000,
+      "createTx": "0xb651ddd44d114e6650bf46e2e719a3c38114e42359a517e060d0288d0c5677bb",
+      "abi": "deployments/abi/StrategyRouter.json"
+    }
+  ],
+  "benchmark": {
+    "poolFee": 3000,
+    "tickSpacing": 60,
+    "method": "mid price of the default 0.30% v4 ETH/USDC pool (StateView.getSlot0) after its LP fee; price impact ignored"
+  },
+  "external": {
+    "uniswapV4PoolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
+    "uniswapV4StateView": "0xE1Dd9c3fA50EDB962E442f60DfBc432e24537E4C",
+    "usdc": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+    "usdcDecimals": 6,
+    "chainlinkEthUsd": "0x694AA1769357215DE4FAC081bf1f309aDC325306",
+    "ensEthRegistrar": "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3",
+    "ensEthRegistry": "0xD4eBcbBdF463C9c45784603Db0dDD499BC44A8B4",
+    "ensUniversalResolver": "0x24E1D8e068620B647CA097f961A61055f4f42D72",
+    "ensMockUSDC": "0x240b0316Df57887DBBE58b586508b19e633a14aa"
+  },
+  "rpc": "https://sepolia.gateway.tenderly.co",
+  "reasons": [
+    "OK",
+    "PAUSED",
+    "OVER_MAX_ETH",
+    "DAILY_CAP",
+    "ORACLE_STALE",
+    "SLIPPAGE_OR_SWAP_FAIL",
+    "POLICY_UNREADABLE"
+  ],
+  "ensTextKeys": {
+    "policy": [
+      "s2t.maxEth",
+      "s2t.feeBps",
+      "s2t.maxSlippageBps",
+      "s2t.dailyCapEth",
+      "s2t.paused",
+      "s2t.tokenOut",
+      "description"
+    ],
+    "live": [
+      "s2t.executions",
+      "s2t.rejections",
+      "s2t.volumeEthWei",
+      "s2t.volumeOut",
+      "s2t.owner"
+    ],
+    "parent": [
+      "s2t.strategies",
+      "s2t.count"
+    ]
+  },
+  "recordEditing": "names.setText(node, key, value) from the subname owner (Send2TradeNames is the resolver; standard ENS-app editing of a custom resolver is not verified)"
+}

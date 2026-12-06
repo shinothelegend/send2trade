@@ -1,0 +1,141 @@
+[
+ {
+  "type": "constructor",
+  "inputs": [
+   {
+    "name": "ethRegistry_",
+    "type": "address",
+    "internalType": "contract IENSv2RegistryLike"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "receive",
+  "stateMutability": "payable"
+ },
+ {
+  "type": "function",
+  "name": "ethRegistry",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "contract IENSv2RegistryLike"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "preview",
+  "inputs": [
+   {
+    "name": "parentLabel",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "amount",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "best",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "bestLabel",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "bestMinOut",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "route",
+  "inputs": [
+   {
+    "name": "parentLabel",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "tokenOut",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "label",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "stateMutability": "payable"
+ },
+ {
+  "type": "event",
+  "name": "Routed",
+  "inputs": [
+   {
+    "name": "caller",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "label",
+    "type": "string",
+    "indexed": false,
+    "internalType": "string"
+   },
+   {
+    "name": "router",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   },
+   {
+    "name": "amountIn",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   },
+   {
+    "name": "tokenOut",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   },
+   {
+    "name": "ethBack",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "error",
+  "name": "NoResolver",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NoStrategyFits",
+  "inputs": []
+ }
+]
