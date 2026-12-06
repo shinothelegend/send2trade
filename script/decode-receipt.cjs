@@ -16,6 +16,8 @@ const T = {
   [k("TierChosen(uint24,uint256)")]: ["TierChosen", ["poolFee", "quotedOut"]],
   [k("StrategyForked(string,bytes32,bytes32,address,address)")]: ["StrategyForked", []],
   [k("NameTransferred(bytes32,address,address)")]: ["NameTransferred", []],
+  [k("GuaranteePaid(address,uint256,uint256)")]: ["GuaranteePaid", ["shortfall", "paid"]],
+  [k("Bonded(address,uint256,uint256)")]: ["Bonded", ["amount", "bondBalance"]],
 };
 const R = ["OK", "PAUSED", "OVER_MAX_ETH", "DAILY_CAP", "ORACLE_STALE", "SLIPPAGE_OR_SWAP_FAIL", "POLICY_UNREADABLE"];
 const events = [];
