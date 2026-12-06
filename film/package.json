@@ -1,0 +1,17 @@
+{
+  "name": "send2trade-film",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Raw demo-film takes for Send2Trade, recorded with Playwright against the live web app and Sepolia",
+  "scripts": {
+    "check": "node record.mjs check",
+    "record": "node record.mjs all",
+    "reset": "node record.mjs reset"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2",
+    "viem": "^2.58.10"
+  }
+}
