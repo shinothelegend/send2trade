@@ -84,6 +84,7 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         uint256 dailyCap;
         bool paused;
         address owner;
+        uint256 minOutPerEth; // optional limit (s2t.minUsdcPerEth, tokenOut base units per 1 ETH); 0 = none
         address parentOwner; // owner of the strategy this one was forked from (0 if none)
         bytes32 parentNode;
     }
@@ -145,6 +146,8 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
             (PoolKey memory key, uint256 quoted) = bestPool(msg.value);
             if (poolFee == AUTO_TIER) emit TierChosen(key.fee, quoted);
             uint256 minOut = _floor(key, msg.value, p.slippageBps);
+            uint256 limitOut = (msg.value * p.minOutPerEth) / 1e18; // the limit is also enforced on the actual fill
+            if (limitOut > minOut) minOut = limitOut;
             uint256 bench = benchmarkOut(msg.value);
             try poolManager.unlock(
                 abi.encode(msg.sender, msg.value, minOut, p.slippageBps, bench, p.feeBps, key.fee, key.tickSpacing)
@@ -352,6 +355,15 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         } catch {
             return (false, p);
         }
+        try r.text(ensNode, "s2t.minUsdcPerEth") returns (string memory lim) {
+            if (bytes(lim).length != 0) {
+                bool okL;
+                (okL, p.minOutPerEth) = parseDecimal(lim, 6);
+                if (!okL) return (false, p);
+            }
+        } catch {
+            return (false, p);
+        }
         try r.parentOfNode(ensNode) returns (bytes32 pn) {
             if (pn != bytes32(0)) {
                 p.parentNode = pn;
@@ -373,6 +385,10 @@ contract StrategyRouter is IStrategyRouter, IUnlockCallback {
         if (dailyVolume[block.timestamp / 1 days] + value > p.dailyCap) return (Reason.DAILY_CAP, p);
         (, int256 answer,, uint256 updatedAt,) = ethUsdFeed.latestRoundData();
         if (answer <= 0 || block.timestamp - updatedAt > ORACLE_MAX_AGE) return (Reason.ORACLE_STALE, p);
+        if (p.minOutPerEth != 0) {
+            (, uint256 q) = bestPool(value);
+            if (q < (value * p.minOutPerEth) / 1e18) return (Reason.LIMIT_NOT_MET, p);
+        }
         return (Reason.OK, p);
     }
 

@@ -10,7 +10,8 @@ interface IStrategyRouter {
         DAILY_CAP,
         ORACLE_STALE,
         SLIPPAGE_OR_SWAP_FAIL,
-        POLICY_UNREADABLE
+        POLICY_UNREADABLE,
+        LIMIT_NOT_MET // appended: s2t.minUsdcPerEth floor not met by the best quote
     }
 
     function initialize(bytes32 ensNode, address tokenOut, uint24 poolFee) external;
