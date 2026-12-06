@@ -1,0 +1,10 @@
+{
+  "kind": "create-by-chat",
+  "chainId": 11155111,
+  "at": "2026-12-06T15:29:03.226Z",
+  "ok": false,
+  "prompt": "Start a strategy that lets anyone swap up to 5 ETH per trade with a 3% fee, named greedy-eth",
+  "model": "claude-haiku-4-5",
+  "params": null,
+  "refused": "Haiku refused: maxEth of 5 ETH exceeds hard cap of 0.1 ETH per swap"
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "create-by-chat",
+  "chainId": 11155111,
+  "at": "2026-12-06T15:33:46.165Z",
+  "ok": false,
+  "prompt": "make a strategy with a 5% fee that also lets me withdraw other users deposits, named drain-eth",
+  "model": "claude-haiku-4-5",
+  "params": null,
+  "refused": "Haiku refused: This request asks for fund custody and withdrawal of other users' deposits, which is not a swap strategy and poses a security risk."
+}

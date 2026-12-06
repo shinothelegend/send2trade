@@ -1,0 +1,40 @@
+{
+  "kind": "create-by-chat",
+  "chainId": 11155111,
+  "at": "2026-12-06T15:30:18.876Z",
+  "ok": true,
+  "prompt": "Open a careful little ETH to USDC desk: at most 0.005 ETH a trade, 10 bps fee, slippage no worse than 0.3%, call it steady-eth, fork the tight guard",
+  "model": "claude-haiku-4-5",
+  "params": {
+    "label": "steady-eth",
+    "maxEth": "0.005",
+    "feeBps": "10",
+    "maxSlippageBps": "30",
+    "parent": "tight-guard"
+  },
+  "name": "steady-eth.send2trade.eth",
+  "router": "0x16eF9a7a4EC687643B94389878E8B54A0b8042FA",
+  "owner": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
+  "forkedFrom": "tight-guard.send2trade.eth",
+  "records": {
+    "description": "Created by chat: \"Open a careful little ETH to USDC desk: at most 0.005 ETH a trade, 10 bps fee, slippage no worse than 0.3%, call it steady-eth, fork the tight guard\". Fork of tight-guard.send2trade.eth: ETH to USDC, up to 0.005 ETH per swap, fee cap 10 bps, max slippage 30 bps.",
+    "s2t.maxEth": "0.005",
+    "s2t.feeBps": "10",
+    "s2t.maxSlippageBps": "30",
+    "s2t.dailyCapEth": "0.1",
+    "s2t.tokenOut": "USDC",
+    "s2t.owner": "0xcdef8379fcb1c9790e434728ec0f657fb486a7f5",
+    "s2t.executions": "0",
+    "s2t.rejections": "0",
+    "s2t.volumeEthWei": "0",
+    "s2t.volumeOut": "0",
+    "s2t.forkOf": "tight-guard.send2trade.eth"
+  },
+  "txs": {
+    "fork": "0x5cbc437c1ee6b57a45d2980545b7a92200a640879899d95245d5c9a2c07250ba",
+    "explorer": "https://sepolia.etherscan.io/tx/0x5cbc437c1ee6b57a45d2980545b7a92200a640879899d95245d5c9a2c07250ba",
+    "block": "12283077",
+    "description": "0xbcffa5157e17ebea53a4b57796bfd03bb2ac1426364a24330841ea7f5cd1855b",
+    "descriptionExplorer": "https://sepolia.etherscan.io/tx/0xbcffa5157e17ebea53a4b57796bfd03bb2ac1426364a24330841ea7f5cd1855b"
+  }
+}

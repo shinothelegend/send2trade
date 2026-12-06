@@ -1,0 +1,38 @@
+{
+  "kind": "create-by-chat",
+  "chainId": 11155111,
+  "at": "2026-12-06T15:29:14.076Z",
+  "ok": true,
+  "prompt": "a strategy that swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%, named calm-eth",
+  "model": "claude-haiku-4-5",
+  "params": {
+    "label": "calm-eth",
+    "maxEth": "0.01",
+    "feeBps": "20",
+    "maxSlippageBps": "50",
+    "parent": "eth-to-usdc"
+  },
+  "name": "calm-eth.send2trade.eth",
+  "router": "0x3E649962F380fd488f0a5473515E488f39a06e0d",
+  "owner": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
+  "forkedFrom": "eth-to-usdc.send2trade.eth",
+  "records": {
+    "description": "Fork of eth-to-usdc.send2trade.eth. Best-tier ETH to USDC: quotes every Uniswap v4 fee tier at execution and swaps on the best one. Paid only when it beats the default 0.30% pool. Up to 0.02 ETH.",
+    "s2t.maxEth": "0.01",
+    "s2t.feeBps": "20",
+    "s2t.maxSlippageBps": "50",
+    "s2t.dailyCapEth": "0.1",
+    "s2t.tokenOut": "USDC",
+    "s2t.owner": "0xcdef8379fcb1c9790e434728ec0f657fb486a7f5",
+    "s2t.executions": "0",
+    "s2t.rejections": "0",
+    "s2t.volumeEthWei": "0",
+    "s2t.volumeOut": "0",
+    "s2t.forkOf": "eth-to-usdc.send2trade.eth"
+  },
+  "txs": {
+    "fork": "0xe02b588c623918ce51d890fca9a91c8106fa6a5fc3bef4f64c6e2e7f9b73e9e4",
+    "explorer": "https://sepolia.etherscan.io/tx/0xe02b588c623918ce51d890fca9a91c8106fa6a5fc3bef4f64c6e2e7f9b73e9e4",
+    "block": "12283073"
+  }
+}
