@@ -18,7 +18,8 @@
 //   GREEN_ETH 0.005  RED_ETH 0.02  NEW_MAX_ETH 0.03  OLD_MAX_ETH 0.01  AGENT_ETH 0.008
 //   AGENT_MODE       llm (Claude Haiku drives the MCP tools) | rule
 //   AGENT_DRY=1      agent stops before execute (smoke test only, not a film take)
-//   S2T_EDIT_MODE    script (owner key sends setText) | manual (wait for an edit made elsewhere)
+//   S2T_EDIT_MODE    app (owner edits in the web app's Edit policy drawer) | script (owner key sends
+//                    setText from here) | manual (wait for an edit made elsewhere)
 //   FILM_HEADLESS=1  run without a visible window (video is recorded either way)
 //   FILM_CURSOR=0    hide the drawn cursor dot
 //
@@ -29,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, appendFileSync, renameSync, readdi
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { createPublicClient, createWalletClient, formatEther, http, parseAbi, parseEther } from 'viem';
+import { createPublicClient, createWalletClient, formatEther, http, parseAbi, parseEther, toFunctionSelector } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
 
@@ -63,7 +64,7 @@ const NEW_MAX_ETH = get('NEW_MAX_ETH', '0.03');
 const AGENT_ETH = get('AGENT_ETH', '0.008');
 const AGENT_MODE = get('AGENT_MODE', 'llm');
 const AGENT_DRY = get('AGENT_DRY', '0') === '1'; // smoke test: the agent stops before execute
-const EDIT_MODE = get('S2T_EDIT_MODE', 'script');
+const EDIT_MODE = get('S2T_EDIT_MODE', 'app');
 const HEADLESS = get('FILM_HEADLESS', '0') === '1';
 const CURSOR = get('FILM_CURSOR', '1') !== '0';
 const W = 1920, H = 1080;
@@ -96,6 +97,7 @@ const routerAbi = parseAbi([
   'function scorecard() view returns (uint256 executions, uint256 wins, int256 upliftBpsSum, uint256 rejections, bool demoted)',
 ]);
 
+const POLICY_SELECTORS = ['function setText(bytes32,string,string)', 'function setTexts(bytes32,(string,string)[])'].map((f) => toFunctionSelector(f).toLowerCase());
 const MAX_SEND = parseEther(get('FILM_MAX_SEND_ETH', '0.025')); // film wallet refuses anything larger
 const sentTxs = [];
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -127,8 +129,10 @@ async function walletRequest(method, params) {
     case 'eth_sendTransaction': {
       const tx = params[0] ?? {};
       if (tx.from && tx.from.toLowerCase() !== sender.address.toLowerCase()) throw Object.assign(new Error('film wallet: wrong from'), { code: 4100 });
-      if (!tx.to || !ROUTERS.has(tx.to.toLowerCase())) throw Object.assign(new Error('film wallet only pays Send2Trade routers'), { code: 4001 });
       const value = tx.value ? BigInt(tx.value) : 0n;
+      const isPolicyEdit = !!tx.to && !!namesAddr && tx.to.toLowerCase() === namesAddr.toLowerCase() && value === 0n
+        && typeof tx.data === 'string' && POLICY_SELECTORS.includes(tx.data.slice(0, 10).toLowerCase());
+      if (!isPolicyEdit && (!tx.to || !ROUTERS.has(tx.to.toLowerCase()))) throw Object.assign(new Error('film wallet only pays Send2Trade routers or edits their policy records'), { code: 4001 });
       if (value > MAX_SEND) throw Object.assign(new Error(`film wallet cap: ${formatEther(value)} ETH > ${formatEther(MAX_SEND)} ETH`), { code: 4001 });
       const hash = await senderWallet.sendTransaction({ to: tx.to, value, data: tx.data && tx.data !== '0x' ? tx.data : undefined, gas: tx.gas ? BigInt(tx.gas) : undefined });
       sentTxs.push({ hash, to: tx.to, valueEth: formatEther(value) });
@@ -416,7 +420,29 @@ const SHOTS = {
     await glide(page, c.locator('table.rec tr', { hasText: 's2t.maxEth' }).locator('th').first(), { click: false });
     await sleep(4000);
     let editHash = null;
-    if (EDIT_MODE === 'manual') {
+    if (EDIT_MODE === 'app') {
+      const owner = await client.readContract({ address: namesAddr, abi: namesAbi, functionName: 'ownerOfNode', args: [nodeOf('tight-guard')] });
+      if (!sender || owner.toLowerCase() !== sender.address.toLowerCase()) fail(`S2T_EDIT_MODE=app needs the film wallet to be the name owner ${owner}; use S2T_EDIT_MODE=script`);
+      await glide(page, c.getByRole('button', { name: /Edit policy/ }));
+      await sleep(1200);
+      const input = c.getByLabel('s2t.maxEth');
+      await glide(page, input);
+      await input.fill('');
+      await input.pressSequentially(NEW_MAX_ETH, { delay: 140 });
+      await sleep(900);
+      const n = sentTxs.length;
+      await glide(page, c.getByRole('button', { name: /^Write \d+ record/ }));
+      await c.getByText(/read back from ENS/).waitFor({ timeout: 180_000 }).catch(() => fail('no read-back shown within 180 s after Write'));
+      editHash = sentTxs[n]?.hash ?? null;
+      if (editHash) sentTxs[n].what = `setTexts s2t.maxEth=${NEW_MAX_ETH} (web app)`;
+      await glide(page, c.locator('.readback'), { click: false });
+      await sleep(5000);
+      if (editHash) {
+        const ex = await explorerPage(t.ctx, `/tx/${editHash}`);
+        if (ex) { await sleep(6000); await ex.page.close(); }
+        await page.bringToFront();
+      }
+    } else if (EDIT_MODE === 'manual') {
       log(`  waiting up to 5 min for s2t.maxEth to change on-chain (edit it in the ENS app or with cast)…`);
       for (let i = 0; i < 100 && (await maxEthOf('tight-guard')) === before; i++) await sleep(3000);
       if ((await maxEthOf('tight-guard')) === before) fail('s2t.maxEth did not change');
@@ -528,7 +554,7 @@ async function main() {
     for (const s of list) if (!SHOTS[s]) fail(`unknown shot "${s}". Shots: ${Object.keys(SHOTS).join(', ')}`);
     const up = await fetch(WEB).then((x) => x.status).catch(() => 0);
     if (up !== 200) fail(`web app not reachable at ${WEB} (status ${up}). Start it first: pnpm --dir web dev`);
-    if (list.includes('s05-live-edit') && EDIT_MODE === 'script' && (await maxEthOf('tight-guard')) !== OLD_MAX_ETH) fail(`tight-guard s2t.maxEth is not ${OLD_MAX_ETH}; run "node film/record.mjs reset" first`);
+    if (list.includes('s05-live-edit') && EDIT_MODE !== 'manual' && (await maxEthOf('tight-guard')) !== OLD_MAX_ETH) fail(`tight-guard s2t.maxEth is not ${OLD_MAX_ETH}; run "node film/record.mjs reset" first`);
     for (const s of list) { log(`\n▶ ${s}`); await SHOTS[s](); }
     log(`\nTakes in ${OUT} (index: takes.jsonl). Tight-guard is left at its edited cap; "reset" puts it back.`);
   }
