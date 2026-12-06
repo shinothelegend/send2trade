@@ -10,6 +10,7 @@ import {
   execute, forkStrategy, history, inspect, startBlock, listStrategies, preview, qualityBps, scorecard, upliftBps, txUrl, addrUrl, eip681,
   type Strategy,
 } from './core.js';
+import { createByChat } from './create.js';
 import { clients, loadDeployment, testnetWallet } from './node.js';
 
 const json = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x), 2);
@@ -106,6 +107,19 @@ server.registerTool('execute', {
       usdcOut: f?.kind === 'executed' ? usdc(f.amountOut) : undefined, oracleUsdc: usdc(f?.oracleOut ?? null) ?? undefined, plainSwapUsdc: usdc(f?.benchmarkOut ?? null) ?? undefined,
       fee: f?.kind === 'executed' ? (f.feeWaived ? 'waived (did not beat plain swap)' : `${usdc(f.fee)} USDC`) : undefined, usdcToSender: f?.kind === 'executed' ? usdc(f.amountOut - f.fee) : undefined, reason: f?.kind === 'rejected' ? f.reason : undefined,
     });
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('create_strategy', {
+  title: 'Create a strategy by chat',
+  description: "Starts a new Send2Trade strategy from a plain request, e.g. 'a strategy that swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%, named calm-eth'. Claude Haiku proposes label/maxEth/feeBps/maxSlippageBps/parent; the code enforces the router's hard caps (maxEth <= 0.1, fee <= 100 bps, slippage 1-1000 bps), forks the parent via the factory (owned by the agent's Sepolia key), and returns the ENS records read back. Unsafe or out-of-cap requests are refused with a reason.",
+  inputSchema: { prompt: z.string().describe('plain-language strategy request') },
+}, async ({ prompt }) => {
+  try {
+    const { client } = clients();
+    const { wallet } = await testnetWallet(client);
+    const r = await createByChat(client, wallet, loadDeployment(), prompt);
+    return r.ok ? ok(r) : { isError: true, content: [{ type: 'text' as const, text: json(r) }] };
   } catch (e) { return fail(e); }
 });
 

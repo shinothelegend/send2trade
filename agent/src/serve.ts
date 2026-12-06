@@ -2,19 +2,22 @@
 // Tiny local endpoint so the web page can run the MCP client agent: 127.0.0.1 only.
 //   pnpm --dir agent serve      (web dev server proxies /api/agent here)
 // POST /api/agent/run {eth?, request?, llm?, live?}  -> runs src/cli.ts (dry unless live:true), returns its output + proof
-// GET  /api/agent/runs                                -> every docs/proof/agent-*.json, newest first
+// GET  /api/agent/runs                                -> every client-agent docs/proof/agent-*.json, newest first
+// POST /create {prompt} (alias /api/agent/create)       -> Haiku turns the request into params, forks + sets ENS records, returns {name, records, txs} or {refused}
+// GET  /api/agent/creates                             -> every docs/proof/agent-create-*.json, newest first
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_DIR, REPO } from './node.js';
+import { createByChat } from './create.js';
+import { AGENT_DIR, REPO, clients, loadDeployment, testnetWallet } from './node.js';
 
 const PORT = Number(process.env.S2T_AGENT_PORT ?? 5289);
 const proofDir = join(REPO, 'docs', 'proof');
 let running = false;
 
-function runs() {
-  return readdirSync(proofDir).filter((f) => /^agent-.*\.json$/.test(f)).sort().reverse()
+function runs(re = /^agent-(?!create-).*\.json$/) {
+  return readdirSync(proofDir).filter((f) => re.test(f)).sort().reverse()
     .map((f) => ({ file: f, ...JSON.parse(readFileSync(join(proofDir, f), 'utf8')) }));
 }
 
@@ -22,6 +25,22 @@ const server = createServer(async (req, res) => {
   const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   try {
     if (req.method === 'GET' && req.url === '/api/agent/runs') return send(200, runs());
+    if (req.method === 'GET' && req.url === '/api/agent/creates') return send(200, runs(/^agent-create-.*\.json$/));
+    if (req.method === 'POST' && (req.url === '/create' || req.url === '/api/agent/create')) {
+      if (running) return send(409, { error: 'an agent run is already in progress' });
+      let raw = ''; for await (const ch of req) raw += ch;
+      const prompt = String((raw ? JSON.parse(raw) : {}).prompt ?? '');
+      if (!prompt.trim()) return send(400, { error: 'prompt is required' });
+      running = true;
+      try {
+        const { client } = clients();
+        const { wallet } = await testnetWallet(client);
+        const r = await createByChat(client, wallet, loadDeployment(), prompt);
+        const file = `agent-create-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        writeFileSync(join(proofDir, file), JSON.stringify({ kind: 'create-by-chat', chainId: 11155111, at: new Date().toISOString(), ...r }, null, 2) + '\n');
+        return send(r.ok ? 200 : 422, { ...r, proof: file });
+      } finally { running = false; }
+    }
     if (req.method === 'POST' && req.url === '/api/agent/run') {
       if (running) return send(409, { error: 'an agent run is already in progress' });
       let raw = ''; for await (const ch of req) raw += ch;
