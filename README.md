@@ -195,6 +195,15 @@ Track records are readable by any ENS client as text records; snapshot through t
 
 Note on prices: Sepolia's v4 ETH/USDC pools trade near 46,700 USDC per ETH while Chainlink's Sepolia ETH/USD feed reads about $1,417, so the floor and the benchmark come from the pools (StateView) and `oracleOut` in `Executed` is informational; the oracle is enforced only for freshness (`ORACLE_STALE`).
 
+## Limit-order names and the best-execution bond (s2t-guarantee.eth)
+
+Two newer router features are live under a separate parent, `s2t-guarantee.eth`, so the `send2trade.eth` names above stay unchanged (the bond and limit features need a new router implementation):
+
+- **Limit-order names.** If a name has `s2t.minUsdcPerEth`, the router quotes the fill first and refunds in the same transaction with `Reason.LIMIT_NOT_MET` (appended to the enum) when the price is below the floor; the floor is also enforced on the actual swap output. Live on `limit-46000.s2t-guarantee.eth`: with the floor at 48000 (pool ~46.7k USDC/ETH) a 0.002 ETH send was refused, [`0x1b958f12…391e`](https://sepolia.etherscan.io/tx/0x1b958f120bb3b73c76dfd1413e58d47afa57db06933f29b3b6fc6ed00e48391e); the owner set the record to 46000, [`0xa2d6effc…d4cf`](https://sepolia.etherscan.io/tx/0xa2d6effcc56720ccca61ff3e62048ffc94a8c2e4b4d377c28ba12f9689f4d4cf); the same send then filled at 46,669 USDC/ETH, [`0xc365a94b…83fb`](https://sepolia.etherscan.io/tx/0xc365a94b93e98970b724ef381ee30a779cb82db0be048f9365949d61dd4083fb).
+- **Best-execution bond.** The owner bonds USDC (`bond`, time-locked `requestUnbond`/`unbond`, 10 minutes). A fill below the plain-swap benchmark is topped up from the bond in the same transaction (`GuaranteePaid`); `s2t.guaranteed` / `s2t.bond` are served live. Live top-up of 0.024052 USDC on a losing `fast-lane` fill: [`0x22f658cb…a59f`](https://sepolia.etherscan.io/tx/0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f) (first guarantee deployment; the sender was the strategy owner because only the owner key was used, the fork test covers a separate sender).
+
+Addresses: `guaranteeBuild` in [`deployments/sepolia.json`](deployments/sepolia.json); proofs in [`docs/proof/limit-live.jsonl`](docs/proof/limit-live.jsonl) and [`docs/proof/guarantee-live.jsonl`](docs/proof/guarantee-live.jsonl). Fork tests: `test_limitOrderNameRefusesBelowFloorThenFillsAfterEdit`, `test_garbledLimitFailsClosed`, `test_guaranteeTopsUpALosingFillFromTheBond`, `test_guaranteeCappedByBond`, `test_unbondIsTimeLockedAndOwnerOnly`.
+
 ## Run it
 
 Requirements: Foundry, Node ≥ 20, pnpm, and a Sepolia RPC URL. Keys go in `.env` (gitignored). Never commit them.
