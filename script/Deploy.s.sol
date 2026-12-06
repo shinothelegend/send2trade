@@ -40,16 +40,16 @@ contract Deploy is Script {
         );
         Send2TradeNames names = new Send2TradeNames(address(impl), parent);
         address a = names.createStrategy(
-            "eth-to-usdc", Sepolia.USDC, 3000,
-            recs("0.02", "30", "100", "0.1", "ETH to USDC on the Uniswap v4 0.30% pool. Up to 0.02 ETH per send.")
+            "eth-to-usdc", Sepolia.USDC, 500,
+            recs("0.02", "30", "100", "0.1", "ETH to USDC routed to the Uniswap v4 0.05% pool, which beats the default 0.30% pool. Paid only from the uplift. Up to 0.02 ETH.")
         );
         address b = names.createStrategy(
             "tight-guard", Sepolia.USDC, 100,
             recs("0.01", "10", "50", "0.1", "ETH to USDC on the Uniswap v4 0.01% pool with a tight 0.01 ETH cap. Oversized sends are refunded in the same tx.")
         );
         address c = names.createStrategy(
-            "fast-lane", Sepolia.USDC, 500,
-            recs("0.005", "5", "50", "0.05", "Small, cheap ETH to USDC swaps on the Uniswap v4 0.05% pool. Up to 0.005 ETH, 5 bps fee.")
+            "fast-lane", Sepolia.USDC, 3000,
+            recs("0.005", "5", "50", "0.05", "Plain ETH to USDC on the default 0.30% pool. It cannot beat the benchmark, so it never earns a fee. Up to 0.005 ETH.")
         );
         ScoutAgent s = new ScoutAgent(IENSv2RegistryLike(Sepolia.ENS_ETH_REGISTRY));
         vm.stopBroadcast();
