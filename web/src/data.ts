@@ -21,7 +21,8 @@ export const deployment: { dep: Deployment | null; error: string } = (() => {
 const proofFiles = import.meta.glob('../../docs/proof/agent-*.json', { eager: true, import: 'default' }) as Record<string, any>;
 export type AgentProof = { file: string; request: string; mode: 'rule' | 'llm'; dry?: boolean; at: string; picked: string | null; txHash?: string; status?: string; model?: string; notes?: string[]; mcpTrace: { tool: string; args: any; result: any; isError?: boolean }[] };
 const bundled: AgentProof[] = Object.entries(proofFiles).map(([file, p]) => ({ ...p, file: file.split('/').pop()!, dry: p.dry ?? file.includes('-dry') }));
-const newest = (xs: AgentProof[]) => [...xs].sort((a, b) => b.at.localeCompare(a.at));
+// Only client-agent runs have a request; fork proofs (agent-fork-*.json) are a different tool's record.
+const newest = (xs: AgentProof[]) => xs.filter((x) => typeof x.request === 'string').sort((a, b) => b.at.localeCompare(a.at));
 export const agentRuns = newest(bundled);
 
 export function useAgentRuns() {
