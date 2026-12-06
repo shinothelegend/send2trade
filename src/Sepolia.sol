@@ -13,3 +13,7 @@ library Sepolia {
     address constant ENS_UNIVERSAL_RESOLVER = 0x24E1D8e068620B647CA097f961A61055f4f42D72;
     address constant ENS_MOCK_USDC = 0x240b0316Df57887DBBE58b586508b19e633a14aa; // ENSv2 Sepolia payment token
 }
+
+library SepoliaOracle {
+    address constant CHAINLINK_ETH_USD = 0x694AA1769357215DE4FAC081bf1f309aDC325306; // docs.chain.link Sepolia ETH/USD
+}
