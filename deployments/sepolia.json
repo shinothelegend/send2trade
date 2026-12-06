@@ -58,6 +58,17 @@
       "poolFee": 3000,
       "createTx": "0x15c31feb18e8b01528d66df67a1ae72deabb84173e9509e4314663c67121437a",
       "abi": "deployments/abi/StrategyRouter.json"
+    },
+    {
+      "name": "eth-to-usdc-pro.send2trade.eth",
+      "label": "eth-to-usdc-pro",
+      "router": "0x7c23116de65ca37eff100E4743276863f41C17B2",
+      "node": "0x3c375c82662a3d0bc1dc71e40091393813b584c83ff2bccb26b507d83f2e8405",
+      "poolFee": 0,
+      "forkOf": "eth-to-usdc.send2trade.eth",
+      "owner": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
+      "createTx": "0xd59835a29c2b01afda440687e89135df6e4396fc0f19aeaf81988390156b3cb4",
+      "abi": "deployments/abi/StrategyRouter.json"
     }
   ],
   "benchmark": {
@@ -118,5 +129,25 @@
       "manifest": "deployments/superseded/sepolia-v3a.json",
       "note": "first deployment; its routers now fail closed because send2trade.eth points at the v3b resolver"
     }
-  ]
+  ],
+  "forks": [
+    {
+      "name": "eth-to-usdc-pro.send2trade.eth",
+      "label": "eth-to-usdc-pro",
+      "router": "0x7c23116de65ca37eff100E4743276863f41C17B2",
+      "node": "0x3c375c82662a3d0bc1dc71e40091393813b584c83ff2bccb26b507d83f2e8405",
+      "poolFee": 0,
+      "forkOf": "eth-to-usdc.send2trade.eth",
+      "owner": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
+      "createTx": "0xd59835a29c2b01afda440687e89135df6e4396fc0f19aeaf81988390156b3cb4",
+      "abi": "deployments/abi/StrategyRouter.json"
+    }
+  ],
+  "wallets": {
+    "deployerAndOwner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+    "demoCaller": "0x74F990792e0F6b68cb63085760e12D6295ff3B6B",
+    "forker": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
+    "buyer": "0x2c0058c57a3272f020839A0117B049e430c3C920"
+  },
+  "ensApp": "Not verified: send2trade.eth uses our own resolver (Send2TradeNames) on ENSv2 Sepolia; the film should use the web Edit policy panel (Send2TradeNames.setText) for the live edit."
 }
