@@ -102,6 +102,23 @@ sequenceDiagram
 | `s2t.executions`, `s2t.rejections`, `s2t.volumeEthWei`, `s2t.volumeOut`, `s2t.owner` | anyone | **Computed** by the resolver from the router's live state, so any ENS client can read the track record. |
 | `s2t.strategies`, `s2t.count` (on `send2trade.eth`) | ScoutAgent, MCP, UI | The strategy list. Discovery needs nothing but ENS. |
 
+## Best-execution guarantee (new): never worse than a plain swap, or the creator pays
+
+A strategy owner can bond USDC into their router. If a fill pays the sender less than a plain swap on the default 0.30% pool would have, the router **tops the sender up from the bond in the same transaction** (capped by the bond) and emits `GuaranteePaid(sender, shortfall, paid)`. Unbonding is two-step with a 10-minute lock (`requestUnbond` then `unbond`), and the bond keeps covering fills during the lock, so an owner can't pull it just before a bad fill. Only the ENS name's current owner can bond or unbond. The ENS records `s2t.guaranteed` and `s2t.bond` (raw USDC base units) are computed live from the bond, and `guaranteeStats()` returns the balance, top-ups paid and total paid.
+
+Because the five `send2trade.eth` routers are not upgradeable, the guarantee build is deployed under its own parent name, **`s2t-guarantee.eth`** (Sepolia ENSv2):
+
+| What | Address / tx |
+|---|---|
+| Register `s2t-guarantee.eth` | [`0x44898520…30af0`](https://sepolia.etherscan.io/tx/0x4489852015db219946b1fcf33b92c39f5faac766a4b68bffe7506be773830af0) |
+| Names contract (resolver) | [`0x95FA4c1dEad86C7b30F254783F051d1D6A123448`](https://sepolia.etherscan.io/address/0x95FA4c1dEad86C7b30F254783F051d1D6A123448) |
+| Router implementation | [`0xB839ab372cbfBFe8b06Fe266049e89db5123ab71`](https://sepolia.etherscan.io/address/0xB839ab372cbfBFe8b06Fe266049e89db5123ab71) |
+| `fast-lane.s2t-guarantee.eth` router | [`0x94b9C157242b1aE55fB39106fC34AA9EBF10B2ad`](https://sepolia.etherscan.io/address/0x94b9C157242b1aE55fB39106fC34AA9EBF10B2ad) |
+| Bond 1 USDC on fast-lane | [`0x5c223459…98f5`](https://sepolia.etherscan.io/tx/0x5c223459f9196d95b73bd6947f1c8535f2239a3713299ece81be632fd4eb98f5) |
+| **Live losing fill, topped up from the bond** | [`0x22f658cb…a59f`](https://sepolia.etherscan.io/tx/0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f): 0.004 ETH sent to `fast-lane.s2t-guarantee.eth` paid 186.688311 USDC vs a benchmark of 186.712363 → `FeeWaived` + `GuaranteePaid` (shortfall 0.024052 USDC, fully paid) |
+
+Honest note: in the live proof the sender is also the strategy owner (only the deployer key was used), so the creator paid itself; the fork test `test_guaranteeTopsUpALosingFillFromTheBond` shows a separate sender ending with exactly the benchmark amount. 31 fork tests pass (Sepolia fork, no mocks).
+
 ## Invariants
 
 | Invariant | Where |
@@ -192,7 +209,7 @@ DEPLOYER_KEY=...           # testnet-only key, needed only to deploy or execute
 
 ```bash
 forge build
-forge test -vv        # 27 tests on a Sepolia fork (reads SEPOLIA_RPC_URL): live Uniswap v4, ENSv2, Chainlink
+forge test -vv        # 31 tests on a Sepolia fork (reads SEPOLIA_RPC_URL): live Uniswap v4, ENSv2, Chainlink
 forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --broadcast --slow --skip-simulation
 # --skip-simulation: Sepolia charged far more gas for contract creation than forge's local
 # simulation predicted (the router implementation used 15.8M gas), so let the node estimate.
