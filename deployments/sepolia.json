@@ -149,5 +149,54 @@
     "forker": "0xCDef8379fcB1C9790e434728eC0F657fB486A7f5",
     "buyer": "0x2c0058c57a3272f020839A0117B049e430c3C920"
   },
-  "ensApp": "Not verified: send2trade.eth uses our own resolver (Send2TradeNames) on ENSv2 Sepolia; the film should use the web Edit policy panel (Send2TradeNames.setText) for the live edit."
+  "ensApp": "Not verified: send2trade.eth uses our own resolver (Send2TradeNames) on ENSv2 Sepolia; the film should use the web Edit policy panel (Send2TradeNames.setText) for the live edit.",
+  "guaranteeBuild": {
+    "note": "Best-execution bond build (GuaranteePaid, bond/requestUnbond/unbond, guaranteeStats, s2t.guaranteed/s2t.bond records). Deployed under its own parent s2t-guarantee.eth so the five live send2trade.eth names (whose routers are immutable clones of the earlier implementation, without the bond) keep working unchanged. Folding the bond into send2trade.eth needs a new Send2TradeNames + router clones; not done before the 15:50 freeze.",
+    "parent": {
+      "name": "s2t-guarantee.eth",
+      "registerTx": "0x4489852015db219946b1fcf33b92c39f5faac766a4b68bffe7506be773830af0",
+      "resolver": "0x95FA4c1dEad86C7b30F254783F051d1D6A123448"
+    },
+    "routerImplementation": {
+      "address": "0xB839ab372cbfBFe8b06Fe266049e89db5123ab71",
+      "tx": "0xb61cb2b69d0b715c8f4e1b0bb3db582711dce0bba9770001a28eca573a510438",
+      "abi": "deployments/abi/StrategyRouterGuarantee.json"
+    },
+    "names": {
+      "address": "0x95FA4c1dEad86C7b30F254783F051d1D6A123448",
+      "tx": "0x041cdbde7fb75a2d7e66cbb579f4767c83374fc2ab86ecf2febd35070bcfd96e",
+      "abi": "deployments/abi/Send2TradeNamesGuarantee.json"
+    },
+    "strategies": [
+      {
+        "name": "eth-to-usdc.s2t-guarantee.eth",
+        "router": "0x92640a66006EA59a141D60B7Fccb34Fa9100790F",
+        "poolFee": 0,
+        "bonded": false
+      },
+      {
+        "name": "tight-guard.s2t-guarantee.eth",
+        "router": "0x64624A56fb47a143B4d2012AA10c24EA56266147",
+        "poolFee": 100,
+        "bonded": false
+      },
+      {
+        "name": "fast-lane.s2t-guarantee.eth",
+        "router": "0x94b9C157242b1aE55fB39106fC34AA9EBF10B2ad",
+        "poolFee": 3000,
+        "bonded": true,
+        "bondTx": "0x5c223459f9196d95b73bd6947f1c8535f2239a3713299ece81be632fd4eb98f5"
+      }
+    ],
+    "scoutAgent": "0x805E048bB2442a68251a9bEeEdBAEa373F4139A0",
+    "records": {
+      "s2t.guaranteed": "\"1\" while bondBalance > 0, else \"0\" (computed live by the resolver)",
+      "s2t.bond": "bond balance in USDC base units, 6 decimals (e.g. \"975948\" = 0.975948 USDC); no unit suffix"
+    },
+    "liveProof": {
+      "tx": "0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f",
+      "file": "docs/proof/guarantee-live.jsonl"
+    },
+    "unbondDelaySeconds": 600
+  }
 }
