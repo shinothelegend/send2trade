@@ -1,0 +1,42 @@
+{
+  "block": 12282680,
+  "via": "ENSv2 UniversalResolver 0x24E1D8e068620B647CA097f961A61055f4f42D72 resolve(name, text(node,key))",
+  "names": {
+    "eth-to-usdc.send2trade.eth": {
+      "s2t.maxEth": "0.02",
+      "s2t.feeBps": "30",
+      "s2t.maxSlippageBps": "100",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.executions": "1",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "5000000000000000",
+      "s2t.volumeOut": "233611505",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "1,1,3,0,false"
+    },
+    "tight-guard.send2trade.eth": {
+      "s2t.maxEth": "0.01",
+      "s2t.feeBps": "10",
+      "s2t.maxSlippageBps": "50",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.executions": "2",
+      "s2t.rejections": "1",
+      "s2t.volumeEthWei": "35000000000000000",
+      "s2t.volumeOut": "1634223044",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "2,0,-2,1,false"
+    },
+    "fast-lane.send2trade.eth": {
+      "s2t.maxEth": "0.005",
+      "s2t.feeBps": "5",
+      "s2t.maxSlippageBps": "50",
+      "s2t.dailyCapEth": "0.05",
+      "s2t.executions": "1",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "4000000000000000",
+      "s2t.volumeOut": "186796586",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "1,0,-1,0,false"
+    }
+  }
+}
