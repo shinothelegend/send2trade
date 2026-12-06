@@ -1,0 +1,162 @@
+{
+  "request": "0.006",
+  "mode": "rule",
+  "dry": true,
+  "at": "2026-12-06T14:01:11.375Z",
+  "picked": "eth-to-usdc.send2trade.eth",
+  "mcpTrace": [
+    {
+      "tool": "list_strategies",
+      "args": {},
+      "result": {
+        "market": "send2trade.eth",
+        "chain": "sepolia",
+        "strategies": [
+          {
+            "name": "eth-to-usdc.send2trade.eth",
+            "router": "0xd164B9397e18692eE528a13Ac928bF17a138b43f",
+            "explorer": "https://sepolia.etherscan.io/address/0xd164B9397e18692eE528a13Ac928bF17a138b43f",
+            "description": "ETH to USDC routed to the Uniswap v4 0.05% pool, which beats the default 0.30% pool. Paid only from the uplift. Up to 0.02 ETH.",
+            "maxEth": "0.02",
+            "dailyCapEth": "0.1",
+            "feeCapBps": 30,
+            "performanceFee": "zero unless the fill beats a plain 0.30% Uniswap swap; then up to half the uplift, capped at feeCapBps of output (USDC)",
+            "maxSlippageBps": 100,
+            "uniswapPoolFeePct": 0.05,
+            "tokenOut": "USDC",
+            "tokenOutAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+            "paused": false,
+            "policyReadableOnchain": true,
+            "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+            "trust": "creator-controlled (EOA can edit ENS policy instantly)",
+            "demoted": false,
+            "vsPlainSwap": {
+              "executions": 1,
+              "wins": 1,
+              "winRate": 1,
+              "avgUpliftBps": 3,
+              "rejected": 0
+            },
+            "trackRecord": {
+              "executions": 1,
+              "rejections": 0,
+              "volumeEth": "0.005"
+            },
+            "spotUsdcPerEth": 46709.010617,
+            "payLink": "ethereum:eth-to-usdc.send2trade.eth@11155111?value=1000000000000000"
+          },
+          {
+            "name": "tight-guard.send2trade.eth",
+            "router": "0xD2F826EA68721E72288ea928Abc6A2Af9C98811a",
+            "explorer": "https://sepolia.etherscan.io/address/0xD2F826EA68721E72288ea928Abc6A2Af9C98811a",
+            "description": "ETH to USDC on the Uniswap v4 0.01% pool with a tight 0.01 ETH cap. Oversized sends are refunded in the same tx.",
+            "maxEth": "0.03",
+            "dailyCapEth": "0.1",
+            "feeCapBps": 10,
+            "performanceFee": "zero unless the fill beats a plain 0.30% Uniswap swap; then up to half the uplift, capped at feeCapBps of output (USDC)",
+            "maxSlippageBps": 50,
+            "uniswapPoolFeePct": 0.01,
+            "tokenOut": "USDC",
+            "tokenOutAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+            "paused": false,
+            "policyReadableOnchain": true,
+            "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+            "trust": "creator-controlled (EOA can edit ENS policy instantly)",
+            "demoted": false,
+            "vsPlainSwap": {
+              "executions": 1,
+              "wins": 0,
+              "winRate": 0,
+              "avgUpliftBps": -2,
+              "rejected": 1
+            },
+            "trackRecord": {
+              "executions": 1,
+              "rejections": 1,
+              "volumeEth": "0.02"
+            },
+            "spotUsdcPerEth": 46696.035679,
+            "payLink": "ethereum:tight-guard.send2trade.eth@11155111?value=1000000000000000"
+          },
+          {
+            "name": "fast-lane.send2trade.eth",
+            "router": "0xe687d751c3F2C5c2eB76DAd9d869F14B810aCd57",
+            "explorer": "https://sepolia.etherscan.io/address/0xe687d751c3F2C5c2eB76DAd9d869F14B810aCd57",
+            "description": "Plain ETH to USDC on the default 0.30% pool. It cannot beat the benchmark, so it never earns a fee. Up to 0.005 ETH.",
+            "maxEth": "0.005",
+            "dailyCapEth": "0.05",
+            "feeCapBps": 5,
+            "performanceFee": "zero unless the fill beats a plain 0.30% Uniswap swap; then up to half the uplift, capped at feeCapBps of output (USDC)",
+            "maxSlippageBps": 50,
+            "uniswapPoolFeePct": 0.3,
+            "tokenOut": "USDC",
+            "tokenOutAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+            "paused": false,
+            "policyReadableOnchain": true,
+            "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+            "trust": "creator-controlled (EOA can edit ENS policy instantly)",
+            "demoted": false,
+            "vsPlainSwap": {
+              "executions": 0,
+              "wins": 0,
+              "winRate": null,
+              "avgUpliftBps": null,
+              "rejected": 0
+            },
+            "trackRecord": {
+              "executions": 0,
+              "rejections": 0,
+              "volumeEth": "0"
+            },
+            "spotUsdcPerEth": 46845.701905,
+            "payLink": "ethereum:fast-lane.send2trade.eth@11155111?value=1000000000000000"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "simulate",
+      "args": {
+        "name": "eth-to-usdc.send2trade.eth",
+        "eth": "0.006"
+      },
+      "result": {
+        "name": "eth-to-usdc.send2trade.eth",
+        "to": "0xd164B9397e18692eE528a13Ac928bF17a138b43f",
+        "ethIn": "0.006",
+        "verdict": "OK",
+        "performanceFeeUsdc": "0",
+        "floorUsdc": "277.451522",
+        "expectedUsdc": "280.113935",
+        "demoted": false,
+        "winRate": 1,
+        "avgUpliftBps": 3,
+        "feeCapBps": 30,
+        "gasEstimate": "ok",
+        "note": "Sending this amount should swap."
+      }
+    },
+    {
+      "tool": "simulate",
+      "args": {
+        "name": "tight-guard.send2trade.eth",
+        "eth": "0.006"
+      },
+      "result": {
+        "name": "tight-guard.send2trade.eth",
+        "to": "0xD2F826EA68721E72288ea928Abc6A2Af9C98811a",
+        "ethIn": "0.006",
+        "verdict": "OK",
+        "performanceFeeUsdc": "0",
+        "floorUsdc": "278.775332",
+        "expectedUsdc": "280.148196",
+        "demoted": false,
+        "winRate": 0,
+        "avgUpliftBps": -2,
+        "feeCapBps": 10,
+        "gasEstimate": "ok",
+        "note": "Sending this amount should swap."
+      }
+    }
+  ]
+}
