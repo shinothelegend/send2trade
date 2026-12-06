@@ -7,7 +7,7 @@ import {
 } from '../../agent/src/core';
 import { client, deployment, ensureSepolia, useAgentRuns, useAudit, useStrategies, useWallet, type AgentProof, type Wallet } from './data';
 import { Copy, Icon, Tx, shortHex } from './ui';
-import { readGuarantees, receiptByHash, receiptImage, type Guarantee } from './extras';
+import { guaranteeDep, listGuaranteeStrategies, readGuarantees, receiptByHash, receiptImage, type Guarantee } from './extras';
 import type { Hex } from 'viem';
 
 const { dep } = deployment;
@@ -17,7 +17,7 @@ const pct = (x: number | null | undefined) => (x === null || x === undefined ? '
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const REASON_TEXT: Record<string, string> = {
   OVER_MAX_ETH: "over this name's limit", DAILY_CAP: "over this name's daily cap", PAUSED: 'this name is paused',
-  ORACLE_STALE: 'price feed is stale', POLICY_UNREADABLE: "this name's policy can't be read", SLIPPAGE_OR_SWAP_FAIL: 'price moved past the slippage cap',
+  ORACLE_STALE: 'price feed is stale', LIMIT_NOT_MET: "price is below this name's limit", REASON_7: "price is below this name's limit", POLICY_UNREADABLE: "this name's policy can't be read", SLIPPAGE_OR_SWAP_FAIL: 'price moved past the slippage cap',
 };
 
 /* ---------------- progress: Name → Policy → Uniswap → Beat plain swap? → Done ---------------- */
@@ -187,6 +187,7 @@ function lines(p: AgentProof) {
     chose: chosen ? `Chose ${chosen.split('.')[0]}: win rate vs plain swap ${typeof v === 'object' && v.winRate !== null ? `${Math.round(v.winRate * 100)}%` : 'n/a'}${typeof v === 'object' && v.avgUpliftBps !== null ? `, uplift ${Number(v.avgUpliftBps).toFixed(1)} bps` : ''}` : 'Nothing fit',
     tx: ex && !ex.isError ? ex.result : null,
     dry: !!p.dry,
+    note: (p as any).noteTx as string | undefined, summary: (p as any).summary as string | undefined,
   };
 }
 
@@ -246,6 +247,7 @@ function Agent({ onCreated }: { onCreated: () => void }) {
       <li>{l.considered}</li>
       <li>{l.skipped}</li>
       <li className="tl-chose">{l.chose}</li>
+      {(l.note || l.summary) && <li data-testid="agent-note">{l.summary ?? 'Run note'}{l.note && <> · on-chain note <Tx hash={l.note} /></>}</li>}
       <li>{l.tx ? <>Paid by name: {l.tx.usdcOut ? `${l.tx.usdcOut} USDC` : l.tx.status} · <Tx hash={l.tx.txHash} /></> : l.dry ? 'Dry run: nothing sent' : 'Nothing sent'}</li>
     </ol>}
   </section>;
@@ -267,14 +269,17 @@ export default function App() {
   const [guar, setGuar] = useState<Record<string, Guarantee>>({});
   const [shared, setShared] = useState<Fill | null>(null);
   const [guarAmt, setGuarAmt] = useState<bigint | null>(null);
-  useEffect(() => { if (dep && st.data) readGuarantees(dep, st.data).then(setGuar).catch(() => {}); }, [st.data]);
+  const [gList, setGList] = useState<Strategy[]>([]);
+  useEffect(() => { listGuaranteeStrategies().then(setGList).catch(() => setGList([])); }, []);
+  useEffect(() => { if (dep && st.data) readGuarantees(dep, st.data).then((g) => setGuar((x) => ({ ...x, ...g }))).catch(() => {}); }, [st.data]);
+  useEffect(() => { if (guaranteeDep && gList.length) readGuarantees(guaranteeDep, gList).then((g) => setGuar((x) => ({ ...x, ...g }))).catch(() => {}); }, [gList]);
   useEffect(() => { // a shared receipt link: ?tx=0x...
     const h = new URLSearchParams(location.search).get('tx');
     if (h && /^0x[0-9a-fA-F]{64}$/.test(h)) receiptByHash(h as Hex).then((r) => { if (r.fill) { setShared(r.fill); setGuarAmt(r.guarantee); } }).catch(() => {});
   }, []);
   useEffect(() => { if (!sel && st.data?.length) setSel(st.data[0].label); }, [st.data, sel]);
   const shown = mine ?? shared ?? (audit.data?.length ? audit.data[audit.data.length - 1] : null);
-  const labelOf = (r: string) => st.data?.find((s) => s.address.toLowerCase() === r.toLowerCase())?.label ?? null;
+  const labelOf = (r: string) => st.data?.find((s) => s.address.toLowerCase() === r.toLowerCase())?.label ?? gList.find((s) => s.address.toLowerCase() === r.toLowerCase())?.name ?? null;
   useEffect(() => { if (shown && !busy) setDots(dotsFor(shown)); }, [shown?.txHash]);
   useEffect(() => { if (shown) receiptByHash(shown.txHash).then((r) => setGuarAmt(r.guarantee)).catch(() => setGuarAmt(null)); }, [shown?.txHash]);
   const s = st.data?.find((x) => x.label === sel) ?? null;
@@ -339,9 +344,18 @@ export default function App() {
                 <span className="r-cell" data-k="Win rate">{pct(x.score?.winRate)}{x.score && <small> of {x.score.executions}</small>}</span>
                 <span className="r-cell" data-k="Fee cap">{x.feeBps ?? '?'} bps</span>
                 <span className="r-cell" data-k="Max">{x.maxEth !== null ? `${eth(x.maxEth)} ETH` : '?'}</span>
-                <span className="r-badges">{guar[x.label]?.on && <span className="badge b-guar" data-testid={`guarantee-badge-${x.label}`} title="Never worse than a plain swap"><Icon name="shield" size={12} />Never worse than a plain swap{guar[x.label]?.bond ? ` · bond ${guar[x.label]!.bond}` : ''}</span>}{x.demoted ? <span className="badge b-bad">Demoted</span> : null}<span className={`badge ${x.trust === 'guarded' ? 'b-ok' : 'b-warn'}`}>{x.trust === 'guarded' ? 'Guarded' : 'Creator-controlled'}</span></span>
+                <span className="r-badges">{guar[x.name]?.on && <span className="badge b-guar" data-testid={`guarantee-badge-${x.label}`} title="Never worse than a plain swap"><Icon name="shield" size={12} />Never worse than a plain swap{guar[x.name]?.bond ? ` · bond ${guar[x.name]!.bond}` : ''}</span>}{guar[x.name]?.limit && <span className="badge b-lim" data-testid={`limit-badge-${x.label}`}>Limit ≥ {guar[x.name]!.limit} USDC/ETH</span>}{x.demoted ? <span className="badge b-bad">Demoted</span> : null}<span className={`badge ${x.trust === 'guarded' ? 'b-ok' : 'b-warn'}`}>{x.trust === 'guarded' ? 'Guarded' : 'Creator-controlled'}</span></span>
               </button>
               <button className="more" data-testid={`row-menu-${x.label}`} aria-label={`More for ${x.label}`} onClick={() => setSheet(x.label)}>⋯</button>
+            </li>)}
+            {gList.map((x) => <li key={x.name} className="row" data-testid={`strategy-row-g-${x.label}`}>
+              <div className="row-main">
+                <span className="r-name"><b>{x.label}</b><small>.{guaranteeDep!.parent}</small></span>
+                <span className="r-cell" data-k="Win rate">{pct(x.score?.winRate)}{x.score && <small> of {x.score.executions}</small>}</span>
+                <span className="r-cell" data-k="Fee cap">{x.feeBps ?? '?'} bps</span>
+                <span className="r-cell" data-k="Max">{x.maxEth !== null ? `${eth(x.maxEth)} ETH` : '?'}</span>
+                <span className="r-badges">{guar[x.name]?.on ? <span className="badge b-guar" data-testid={`guarantee-badge-g-${x.label}`} title="Never worse than a plain swap"><Icon name="shield" size={12} />Never worse than a plain swap{guar[x.name]?.bond ? ` · bond ${guar[x.name]!.bond}` : ''}</span> : <span className="badge b-warn">No bond</span>}</span>
+              </div>
             </li>)}
           </ul>}
       </section>

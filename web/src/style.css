@@ -182,3 +182,5 @@ h2 { font-size: 30px; letter-spacing: -.035em; font-weight: 600; }
 .share { color: var(--ink); }
 .share a.btn { color: #fff; text-decoration: none; }
 .share .copy { color: var(--ink); }
+.b-lim { background: #efe8fd; color: #6a3fd0; }
+.row-main:not(button) { cursor: default; }

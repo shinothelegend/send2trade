@@ -1,10 +1,19 @@
 // Web-only reads layered on the shared core: guarantee records, GuaranteePaid in receipts, shared receipts.
 import { decodeEventLog, getAddress, type Hex, type Log } from 'viem';
-import { foldLogs, readName, routerAbi, type Deployment, type Fill, type Strategy } from '../../agent/src/core';
+import { foldLogs, listStrategies, normalizeDeployment, readName, routerAbi, type Deployment, type Fill, type Strategy } from '../../agent/src/core';
+import guaranteeAbiRaw from '../../deployments/abi/StrategyRouterGuarantee.json';
+import manifest from '../../deployments/sepolia.json';
+
+const guaranteeAbi = (Array.isArray(guaranteeAbiRaw) ? guaranteeAbiRaw : (guaranteeAbiRaw as any).abi) as any[];
+const gb: any = (manifest as any).guaranteeBuild;
+/** The best-execution bond build lives under its own parent (s2t-guarantee.eth). */
+export const guaranteeDep: Deployment | null = gb ? normalizeDeployment({ parent: gb.parent.name, contracts: { names: gb.names }, strategies: gb.strategies.map((x: any) => ({ name: x.name, router: x.router })) }) : null;
+export async function listGuaranteeStrategies(): Promise<Strategy[]> { return guaranteeDep ? listStrategies(client, guaranteeDep) : []; }
+const usdcStr = (raw: string) => `${(Number(raw) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} USDC`;
 import { client } from './data';
 
-export const GUARANTEE_KEYS = ['s2t.guaranteed', 's2t.bond', 's2t.bondUsdc', 's2t.guaranteeBond', 's2t.bondEth'];
-export type Guarantee = { on: boolean; bond: string | null };
+export const GUARANTEE_KEYS = ['s2t.guaranteed', 's2t.bond', 's2t.minUsdcPerEth'];
+export type Guarantee = { on: boolean; bond: string | null; limit: string | null };
 
 /** Reads s2t.guaranteed (+ bond size, whichever key the contracts use) for every strategy. */
 export async function readGuarantees(dep: Deployment, list: Strategy[]): Promise<Record<string, Guarantee>> {
@@ -13,9 +22,10 @@ export async function readGuarantees(dep: Deployment, list: Strategy[]): Promise
     try {
       const { text } = await readName(client, s.name, GUARANTEE_KEYS, dep.ensRegistry);
       const on = text['s2t.guaranteed'] === '1' || text['s2t.guaranteed'] === 'true';
-      const bond = text['s2t.bondUsdc'] ? `${text['s2t.bondUsdc']} USDC` : text['s2t.bondEth'] ? `${text['s2t.bondEth']} ETH` : text['s2t.bond'] || text['s2t.guaranteeBond'] || null;
-      out[s.label] = { on, bond };
-    } catch { out[s.label] = { on: false, bond: null }; }
+      const bond = /^\d+$/.test(text['s2t.bond'] ?? '') ? usdcStr(text['s2t.bond']) : null; // raw USDC base units
+      const limit = /^\d+$/.test(text['s2t.minUsdcPerEth'] ?? '') && text['s2t.minUsdcPerEth'] !== '0' ? usdcStr(text['s2t.minUsdcPerEth']).replace(' USDC', '') : null;
+      out[s.name] = { on, bond, limit };
+    } catch { out[s.name] = { on: false, bond: null, limit: null }; }
   }));
   return out;
 }
@@ -27,10 +37,10 @@ export async function receiptByHash(hash: Hex): Promise<{ fill: Fill | null; gua
   let guarantee: bigint | null = null;
   for (const l of rc.logs) {
     try {
-      const ev: any = decodeEventLog({ abi: routerAbi, data: l.data, topics: l.topics });
+      const ev: any = decodeEventLog({ abi: [...guaranteeAbi, ...(routerAbi as any[])], data: l.data, topics: l.topics });
       if (ev.eventName === 'GuaranteePaid') {
         const a = ev.args ?? {};
-        const v = a.amount ?? a.paid ?? a.topUp ?? Object.values(a).find((x) => typeof x === 'bigint');
+        const v = a.amount ?? a.paid ?? a.topUp ?? Object.values(a).filter((x) => typeof x === 'bigint')[0];
         guarantee = (guarantee ?? 0n) + BigInt(v ?? 0n);
       }
     } catch { /* not a router event */ }
