@@ -1,15 +1,23 @@
 # Uniswap developer feedback (Send2Trade, ETHGlobal Agentic Markets, Dec 2026)
 
-What we built on: Uniswap **v4** on Sepolia, calling the `PoolManager` directly (`unlock` → `unlockCallback` → `swap` / `settle` / `take`) from a contract's `receive()`, and reading prices from `StateView.getSlot0`.
+What we used: Uniswap **v4 on Sepolia**: `PoolManager` (`unlock` + `unlockCallback`, flash accounting with native ETH), `StateView.getSlot0` for the price floor and the benchmark quote, and three existing ETH/USDC pools at the 0.01%, 0.05% and 0.30% fee tiers. Every strategy router is an EIP-1167 clone that swaps inside one `unlock`. Exact lines are in the README's "Uniswap integration" table.
 
-What worked well
-- The flash-accounting flow is a great fit for "do everything in one transaction": we swap, pay the sender and the strategy owner with two `take` calls, and if anything is off we revert inside the callback and refund the sender from a `try/catch` around `unlock`.
-- Native ETH as `currency0` (no WETH wrap) keeps a plain ETH transfer genuinely plain.
-- `StateView` makes it cheap to read any pool's mid price on-chain, which we use both for the slippage floor and for a "plain swap" benchmark on a second pool.
+## What worked well
+- **Native ETH in v4** made "send ETH to a name, get tokens back" clean: no WETH wrap in the router, and settling the ETH side inside the unlock callback is simple once understood.
+- **Flash accounting + `unlock`** let us run the policy check, the swap, the performance-fee split and the refund path as one atomic unit, so a failed swap never strands user funds.
+- **StateView** gave us a cheap on-chain spot read for both the slippage floor and the "plain swap" benchmark without deploying our own lens.
+- **Forking Sepolia in Foundry** against the live PoolManager worked first time, so our tests use the real deployment, not mocks.
 
-Friction we hit
-- **Finding a liquid Sepolia pool.** The deployments page lists contracts but not pools; we had to compute PoolIds for ETH/USDC at each fee tier and probe `StateView.getLiquidity`. A short "liquid testnet pools" list (PoolKey + id) would have saved time.
-- **Testnet prices.** The Sepolia ETH/USDC v4 pools trade near 46,700 USDC/ETH while Chainlink's Sepolia ETH/USD feed is near $1,417, so an oracle-anchored floor rejects every swap on testnet. We anchored the floor to the pool and kept the oracle informational.
-- **Partial fills on price limit.** With `sqrtPriceLimitX96` a v4 swap silently fills partially instead of reverting. That is documented, but a fill-or-kill flag (or a clearer callout in the swap guide) would help contracts that must be all-or-nothing; we check `amount0 == amountIn` ourselves.
-- **Minimal interfaces.** We wrote our own ~40-line interface file instead of pulling v4-core/v4-periphery because of disk and time; a tiny official "interfaces-only" package would be welcome.
-- **Gas on Sepolia.** Forge's local simulation underestimated contract-creation gas on Sepolia badly (our router implementation used 15.8M gas on-chain); the first broadcasts ran out of gas until we let the node estimate (`--skip-simulation`). Not a Uniswap issue, but worth a note in testnet deploy guides.
+## Friction we hit
+1. **Finding the canonical Sepolia addresses and live pools took the longest.** PoolManager/StateView addresses are documented, but which ETH/USDC pools exist on Sepolia, with which fee tier, tick spacing and hooks, and whether they have liquidity, had to be discovered from events. A maintained per-chain "known pools" list (PoolKey + liquidity snapshot) would save every hackathon team an hour.
+2. **Testnet prices are far from reality.** The Sepolia ETH/USDC pools we used price ETH around 46.7k test-USDC while Chainlink's Sepolia ETH/USD feed reads about $1.4k, so any oracle-based guard rejects every swap. We had to demote the oracle to a freshness gate and use the pool's own spot price for the floor. A note in the docs about this, or a seeded, price-tracking testnet pool, would help.
+3. **No on-chain quoter path we could call cheaply inside the same transaction** for the benchmark; we approximated "a plain swap" as spot × (1 − fee tier) from `StateView`, which ignores price impact. An on-chain, view-callable quote helper for small sizes would make "beat the plain swap" comparisons exact.
+4. **PoolKey/currency ordering and native ETH as `address(0)`** are easy to get wrong the first time; a short "native ETH in, ERC-20 out" recipe in the v4 docs (with the settle/take order for each side) would help.
+5. **Thin testnet liquidity moves the price between two transactions**, which made one of our strategies win one fill and lose the next. That's honest data for our scorecard, but a stable demo pool would make demos more repeatable.
+
+## Requests
+- Per-chain known-pools registry (PoolKey, hooks, liquidity) in the docs or an API.
+- A view-callable quote for small exact-input swaps.
+- A testnet ETH/USDC pool kept near the real price for demos.
+
+Thank you. v4's singleton + flash accounting is what made a "send to a name" router safe enough to build in a day.

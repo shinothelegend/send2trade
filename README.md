@@ -124,7 +124,7 @@ Swaps go through **Uniswap v4** on Sepolia: PoolManager `0xE03A1074c86CFeDd5C142
 | Benchmark "plain swap" quote on the default 0.30% pool | [src/StrategyRouter.sol#L168](src/StrategyRouter.sol#L168) |
 | Performance fee on the uplift | [src/StrategyRouter.sol#L159](src/StrategyRouter.sol#L159) |
 
-Developer feedback for the Uniswap prize is in [FEEDBACK.md](FEEDBACK.md) <!-- FILL: FEEDBACK.md (required by Uniswap; not written yet) -->.
+Developer feedback for the Uniswap prize is in [FEEDBACK.md](FEEDBACK.md).
 
 ## Deployments (Sepolia)
 
