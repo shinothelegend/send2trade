@@ -272,6 +272,76 @@ contract Send2TradeForkTest is Test {
         names.forkStrategy("nope", "x", "", "", "");
     }
 
+    // ---------------------------------------------------------------- best-execution bond
+
+    function _bondFastLane(uint256 amount) internal {
+        vm.deal(creator, 1 ether);
+        _send(creator, fastLane, 0.004 ether); // creator gets real USDC from a real swap
+        vm.startPrank(creator);
+        IERC20Min(Sepolia.USDC).approve(fastLane, amount);
+        StrategyRouter(fastLane).bond(amount);
+        vm.stopPrank();
+    }
+
+    function test_guaranteeTopsUpALosingFillFromTheBond() public {
+        _bondFastLane(1_000_000); // 1 USDC
+        assertEq(names.text(names.nodeOf("fast-lane"), "s2t.guaranteed"), "1");
+        StrategyRouter r = StrategyRouter(fastLane);
+        uint256 bench = r.benchmarkOut(0.004 ether);
+        uint256 u0 = _usdc(user);
+        vm.recordLogs();
+        _send(user, fastLane, 0.004 ether); // fast-lane trades on the benchmark pool: impact makes it lose
+        uint256 got = _usdc(user) - u0;
+        (uint256 bal, uint256 count, uint256 total,,) = r.guaranteeStats();
+        assertEq(count, 1, "guarantee paid once");
+        assertGt(total, 0);
+        assertEq(bal, 1_000_000 - total);
+        assertEq(got, bench, "sender ends with exactly the plain-swap benchmark");
+    }
+
+    function test_guaranteeCappedByBond() public {
+        _bondFastLane(1); // 1 base unit
+        StrategyRouter r = StrategyRouter(fastLane);
+        _send(user, fastLane, 0.004 ether);
+        (uint256 bal,, uint256 total,,) = r.guaranteeStats();
+        assertEq(total, 1);
+        assertEq(bal, 0);
+        assertEq(names.text(names.nodeOf("fast-lane"), "s2t.guaranteed"), "0");
+    }
+
+    function test_unbondIsTimeLockedAndOwnerOnly() public {
+        _bondFastLane(500_000);
+        StrategyRouter r = StrategyRouter(fastLane);
+        vm.prank(user);
+        vm.expectRevert(StrategyRouter.NotNameOwner.selector);
+        r.requestUnbond(500_000);
+        vm.prank(creator);
+        r.requestUnbond(500_000);
+        vm.prank(creator);
+        vm.expectRevert(StrategyRouter.UnbondNotReady.selector);
+        r.unbond();
+        // still covering fills during the lock
+        _send(user, fastLane, 0.004 ether);
+        (, uint256 count,,,) = r.guaranteeStats();
+        assertEq(count, 1);
+        vm.warp(block.timestamp + 10 minutes);
+        uint256 c0 = _usdc(creator);
+        (uint256 balBefore,,,,) = r.guaranteeStats();
+        vm.prank(creator);
+        r.unbond();
+        assertEq(_usdc(creator) - c0, balBefore);
+        (uint256 bal,,,,) = r.guaranteeStats();
+        assertEq(bal, 0);
+    }
+
+    function test_noGuaranteeWhenFillBeatsBenchmark() public {
+        _bondFastLane(0);
+        StrategyRouter r = StrategyRouter(ethToUsdc);
+        _send(user, ethToUsdc, 0.002 ether);
+        (, uint256 count,,,) = r.guaranteeStats();
+        assertEq(count, 0, "no bond on eth-to-usdc, nothing paid");
+    }
+
     // ---------------------------------------------------------------- red
 
     function test_red_overMaxEthRefundedSameTx() public {
