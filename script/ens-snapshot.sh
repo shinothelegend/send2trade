@@ -11,12 +11,12 @@ B=$(cast block-number --rpc-url $RPC)
 {
   echo "{\"block\":$B,\"via\":\"ENSv2 UniversalResolver $UR resolve(name, text(node,key))\",\"send2trade.eth\":{\"s2t.strategies\":$(text send2trade.eth s2t.strategies)},\"names\":{"
   first=1
-  for n in eth-to-usdc tight-guard fast-lane; do
+  for n in eth-to-usdc tight-guard fast-lane eth-to-usdc-pro; do
     N=$n.send2trade.eth; [ $first = 1 ] || echo ","; first=0; echo "\"$N\":{"; f2=1
-    for k in s2t.maxEth s2t.feeBps s2t.maxSlippageBps s2t.dailyCapEth s2t.executions s2t.rejections s2t.volumeEthWei s2t.volumeOut s2t.owner; do
+    for k in s2t.forkOf s2t.maxEth s2t.feeBps s2t.maxSlippageBps s2t.dailyCapEth s2t.executions s2t.rejections s2t.volumeEthWei s2t.volumeOut s2t.owner; do
       [ $f2 = 1 ] || echo ","; f2=0; echo "\"$k\":$(text $N $k)"
     done
-    RT=$(node -p "require('./deployments/sepolia.json').strategies.find(s=>s.label==='$n').router")
+    RT=$(cast call $(node -p "require('./deployments/sepolia.json').contracts.names.address") 'routerOf(bytes32)(address)' $(cast namehash $N) --rpc-url $RPC)
     SC=$(cast call $RT 'scorecard()(uint256,uint256,int256,uint256,bool)' --rpc-url $RPC | awk '{print $1}' | paste -sd, -)
     echo ",\"scorecard(executions,wins,upliftBpsSum,rejections,demoted)\":\"$SC\"}"
   done

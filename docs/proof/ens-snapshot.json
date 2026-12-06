@@ -1,0 +1,61 @@
+{
+  "block": 12282759,
+  "via": "ENSv2 UniversalResolver 0x24E1D8e068620B647CA097f961A61055f4f42D72 resolve(name, text(node,key))",
+  "send2trade.eth": {
+    "s2t.strategies": "eth-to-usdc,tight-guard,fast-lane,agent-guard,eth-to-usdc-pro"
+  },
+  "names": {
+    "eth-to-usdc.send2trade.eth": {
+      "s2t.forkOf": "",
+      "s2t.maxEth": "0.02",
+      "s2t.feeBps": "30",
+      "s2t.maxSlippageBps": "100",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.executions": "4",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "24000000000000000",
+      "s2t.volumeOut": "1120535287",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "4,4,9,0,false"
+    },
+    "tight-guard.send2trade.eth": {
+      "s2t.forkOf": "",
+      "s2t.maxEth": "0.01",
+      "s2t.feeBps": "10",
+      "s2t.maxSlippageBps": "50",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.executions": "1",
+      "s2t.rejections": "2",
+      "s2t.volumeEthWei": "15000000000000000",
+      "s2t.volumeOut": "700182405",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "1,1,0,2,false"
+    },
+    "fast-lane.send2trade.eth": {
+      "s2t.forkOf": "",
+      "s2t.maxEth": "0.005",
+      "s2t.feeBps": "5",
+      "s2t.maxSlippageBps": "50",
+      "s2t.dailyCapEth": "0.05",
+      "s2t.executions": "1",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "3000000000000000",
+      "s2t.volumeOut": "140047805",
+      "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "1,0,0,0,false"
+    },
+    "eth-to-usdc-pro.send2trade.eth": {
+      "s2t.forkOf": "eth-to-usdc.send2trade.eth",
+      "s2t.maxEth": "0.015",
+      "s2t.feeBps": "30",
+      "s2t.maxSlippageBps": "100",
+      "s2t.dailyCapEth": "0.1",
+      "s2t.executions": "1",
+      "s2t.rejections": "0",
+      "s2t.volumeEthWei": "3000000000000000",
+      "s2t.volumeOut": "140091500",
+      "s2t.owner": "0xcdef8379fcb1c9790e434728ec0f657fb486a7f5",
+      "scorecard(executions,wins,upliftBpsSum,rejections,demoted)": "1,1,2,0,false"
+    }
+  }
+}
