@@ -1,0 +1,40 @@
+{
+  "kind": "create-by-chat",
+  "chainId": 11155111,
+  "at": "2026-12-06T16:25:05.160Z",
+  "ok": true,
+  "prompt": "Create film-eth: swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%",
+  "model": "claude-haiku-4-5",
+  "params": {
+    "label": "film-eth",
+    "maxEth": "0.01",
+    "feeBps": "20",
+    "maxSlippageBps": "50",
+    "parent": "eth-to-usdc"
+  },
+  "name": "film-eth.send2trade.eth",
+  "router": "0xd7a4C758235436C4aaff07CfFEE59d7a02edCBaC",
+  "owner": "0x41bb28fA09167142c88acA94027c1D707C2721b1",
+  "forkedFrom": "eth-to-usdc.send2trade.eth",
+  "records": {
+    "description": "Created by chat: \"Create film-eth: swaps up to 0.01 ETH, fee 20 bps, max slippage 0.5%\". Fork of eth-to-usdc.send2trade.eth: ETH to USDC, up to 0.01 ETH per swap, fee cap 20 bps, max slippage 50 bps.",
+    "s2t.maxEth": "0.01",
+    "s2t.feeBps": "20",
+    "s2t.maxSlippageBps": "50",
+    "s2t.dailyCapEth": "0.1",
+    "s2t.tokenOut": "USDC",
+    "s2t.owner": "0x41bb28fa09167142c88aca94027c1d707c2721b1",
+    "s2t.executions": "0",
+    "s2t.rejections": "0",
+    "s2t.volumeEthWei": "0",
+    "s2t.volumeOut": "0",
+    "s2t.forkOf": "eth-to-usdc.send2trade.eth"
+  },
+  "txs": {
+    "fork": "0x12438c8a6cdfa3e6feb23f4c7044cae8be6b4dc20acd079ce368d89f6bad5896",
+    "explorer": "https://sepolia.etherscan.io/tx/0x12438c8a6cdfa3e6feb23f4c7044cae8be6b4dc20acd079ce368d89f6bad5896",
+    "block": "12283329",
+    "description": "0xf8f3262600490b073d909750d36f5e16f31e69b7f63a0436a6ea81685355e494",
+    "descriptionExplorer": "https://sepolia.etherscan.io/tx/0xf8f3262600490b073d909750d36f5e16f31e69b7f63a0436a6ea81685355e494"
+  }
+}
