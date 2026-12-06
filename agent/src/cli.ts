@@ -51,24 +51,26 @@ async function ruleAgent(ethStr: string) {
   if (!list.ok) throw new Error(list.text);
   const cands: any[] = [];
   for (const s of list.data.strategies) {
-    const min = parseEther(s.minInEth), max = parseEther(s.maxInEth);
     if (s.paused) { log(`  ${c.y}skip${c.x} ${s.name}: paused`); continue; }
-    if (wei > max) { log(`  ${c.y}skip${c.x} ${s.name}: max ${s.maxInEth} ETH < ${ethStr}`); continue; }
-    if (wei < min) { log(`  ${c.y}skip${c.x} ${s.name}: min ${s.minInEth} ETH > ${ethStr}`); continue; }
+    if (s.maxEth !== null && wei > parseEther(s.maxEth)) { log(`  ${c.y}skip${c.x} ${s.name}: s2t.maxEth ${s.maxEth} ETH < ${ethStr}`); continue; }
     const sim = await call('simulate', { name: s.name, eth: ethStr });
-    if (!sim.ok || sim.data.verdict !== 'OK' || String(sim.data.gasEstimate).startsWith('would fail')) { log(`  ${c.y}skip${c.x} ${s.name}: ${sim.ok ? `${sim.data.verdict} / gas ${sim.data.gasEstimate}` : sim.text}`); continue; }
-    const out = parseFloat(sim.data.expectedOut);
-    log(`  ${c.g}ok${c.x}   ${s.name}: fee ${s.feeBps} bps, LP ${s.uniswapPoolFeePct}%, expect ${sim.data.expectedOut} (worst ${sim.data.worstAllowedOut})`);
-    cands.push({ s, sim, out: Number.isFinite(out) ? out : 0 });
+    if (!sim.ok || sim.data.verdict !== 'OK' || String(sim.data.gasEstimate).startsWith('would fail')) { log(`  ${c.y}skip${c.x} ${s.name}: ${sim.ok ? `preview ${sim.data.verdict} / gas ${sim.data.gasEstimate}` : sim.text}`); continue; }
+    const v = s.vsPlainSwap;
+    const score = typeof v === 'object' ? `win ${v.winRate === null ? 'n/a' : `${Math.round(v.winRate * 100)}%`} · uplift ${v.avgUpliftBps === null ? 'n/a' : `${v.avgUpliftBps.toFixed(1)} bps`}` : 'no scorecard';
+    log(`  ${c.g}ok${c.x}   ${s.name}: ${score} · fee ${s.feeBps} bps · expect ${sim.data.expectedUsdc} USDC (floor ${sim.data.floorUsdc})${s.demoted ? ` ${c.y}DEMOTED${c.x}` : ''}`);
+    cands.push({ s, sim, demoted: !!s.demoted, win: typeof v === 'object' ? v.winRate ?? -1 : -1, up: typeof v === 'object' ? v.avgUpliftBps ?? -1e9 : -1e9, fee: s.feeBps ?? 1e9, out: parseFloat(sim.data.expectedUsdc ?? '0') });
   }
   if (!cands.length) { log(`${c.r}No strategy can take ${ethStr} ETH. Nothing sent.${c.x}`); saveProof({ picked: null }); return; }
-  cands.sort((a, b) => b.out - a.out || a.s.feeBps - b.s.feeBps || b.s.trackRecord.fills - a.s.trackRecord.fills);
-  const best = cands[0];
-  log(`${c.b}pick → ${best.s.name}${c.x} (highest expected output after fees: ${best.sim.data.expectedOut})`);
+  const live = cands.filter((x) => !x.demoted);
+  const pool = live.length ? live : cands;
+  if (!live.length) log(`  ${c.y}every fitting strategy is demoted; using the best demoted one${c.x}`);
+  pool.sort((a, b) => b.win - a.win || b.up - a.up || a.fee - b.fee || b.out - a.out);
+  const best = pool[0];
+  log(`${c.b}pick → ${best.s.name}${c.x} (rule: not demoted → win rate vs plain swap → avg uplift → lower fee → expected output)`);
   if (dry) { saveProof({ picked: best.s.name }); return; }
   const ex = await call('execute', { name: best.s.name, eth: ethStr });
   if (!ex.ok) throw new Error(ex.text);
-  log(`${ex.data.status === 'filled' ? c.g : c.y}${ex.data.status}${c.x} ${ex.data.amountOut ?? ''} ${ex.data.reason ?? ''}\n  ${ex.data.explorer}`);
+  log(`${ex.data.status === 'executed' ? c.g : c.y}${ex.data.status}${c.x} ${ex.data.usdcOut ? `${ex.data.usdcOut} USDC` : ''} ${ex.data.fee ? `fee ${ex.data.fee}` : ''} ${ex.data.reason ?? ''}\n  ${ex.data.explorer}`);
   saveProof({ picked: best.s.name, txHash: ex.data.txHash, status: ex.data.status, explorer: ex.data.explorer });
 }
 
@@ -79,7 +81,7 @@ async function llmAgent() {
   const { tools } = await mcp.listTools();
   const allowed = dry ? tools.filter((t) => t.name !== 'execute') : tools;
   const system = `You are a trading client agent on Sepolia testnet. You pay Send2Trade strategies by ENS name using the MCP tools.
-Selection rule: call list_strategies; skip paused strategies and any whose size band (minInEth..maxInEth) cannot take the requested amount; call simulate on every remaining one; pick the one with the highest expectedOut (fee and pool fee are already included), tie-break on lower feeBps then more fills. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
+Selection rule: call list_strategies; skip paused strategies and any whose maxEth is below the requested amount; call simulate on every remaining one and skip any whose verdict is not OK. Strategies are paid only for beating a plain Uniswap swap: prefer strategies that are not demoted (use a demoted one only if nothing else fits), then the highest on-chain winRate vs plain swap, then the highest avgUpliftBps, then the lower feeBps, then the higher expectedUsdc. ${dry ? 'Do NOT execute; report your pick.' : 'Then call execute exactly once on your pick with the requested amount.'} Explain each skip in one short line. Never invent numbers: quote tool results.`;
   const messages: any[] = [{ role: 'user', content: request }];
   log(`${c.b}Client agent (${model}) ← "${request}"${c.x}`);
   for (let turn = 0; turn < 12; turn++) {
@@ -97,7 +99,7 @@ Selection rule: call list_strategies; skip paused strategies and any whose size 
     const results = [];
     for (const u of uses) {
       const res = await call(u.name, u.input);
-      if (u.name === 'execute' && res.ok) log(`${c.g}${res.data.status}${c.x} ${res.data.amountOut ?? ''} ${res.data.reason ?? ''}\n  ${res.data.explorer}`);
+      if (u.name === 'execute' && res.ok) log(`${c.g}${res.data.status}${c.x} ${res.data.usdcOut ?? ''} ${res.data.reason ?? ''}\n  ${res.data.explorer}`);
       results.push({ type: 'tool_result', tool_use_id: u.id, content: res.text, is_error: !res.ok });
     }
     messages.push({ role: 'user', content: results });

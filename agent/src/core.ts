@@ -2,14 +2,17 @@
 // Everything here reads live Sepolia state. Nothing is mocked: if the deployment or a read is
 // missing, functions throw readable errors and callers show "Waiting for deployment" / the error.
 import {
-  type Address, type Hex, type PublicClient, type WalletClient, type Log,
-  createPublicClient, decodeAbiParameters, decodeEventLog, encodeFunctionData, formatEther, formatUnits,
-  http, namehash, parseAbi, toHex, getAddress,
+  type Abi, type Address, type Hex, type PublicClient, type WalletClient, type Log,
+  createPublicClient, decodeAbiParameters, decodeEventLog, encodeFunctionData, formatEther,
+  http, namehash, parseAbi, parseEther, toHex, getAddress,
 } from 'viem';
 import { sepolia } from 'viem/chains';
-import { strategyAgentAbi } from './abi.js';
+import { routerAbi as routerAbiTyped, namesAbi } from './abi.js';
 
-export { strategyAgentAbi };
+/** The router ABI from the Foundry build. Kept loosely typed so newer router builds (extra
+ *  events such as FeeWaived / Demoted, a scorecard() view) work without code changes. */
+export const routerAbi = routerAbiTyped as unknown as Abi;
+export { namesAbi };
 export const CHAIN = sepolia;
 export const EXPLORER = 'https://sepolia.etherscan.io';
 export const PUBLIC_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
@@ -22,12 +25,19 @@ export const SEPOLIA = {
   usdc: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' as Address,
 };
 
+export const REASONS = ['OK', 'PAUSED', 'OVER_MAX_ETH', 'DAILY_CAP', 'ORACLE_STALE', 'SLIPPAGE_OR_SWAP_FAIL', 'POLICY_UNREADABLE'] as const;
+export type Reason = (typeof REASONS)[number] | `REASON_${number}`;
+export const reasonName = (n: number | bigint): Reason => REASONS[Number(n)] ?? `REASON_${Number(n)}`;
+
+const hasFn = (name: string) => routerAbi.some((x: any) => x.type === 'function' && x.name === name);
+const hasEvent = (name: string) => routerAbi.some((x: any) => x.type === 'event' && x.name === name);
+
 // ---------------------------------------------------------------- deployment
 
 export type Deployment = {
   chainId: number;
   parent: string; // e.g. send2trade.eth
-  market?: Address;
+  names?: Address; // Send2TradeNames (resolver + subname registry)
   scout?: Address;
   ensRegistry: Address;
   stateView: Address;
@@ -41,17 +51,19 @@ export function normalizeDeployment(raw: any): Deployment {
   if (!raw || typeof raw !== 'object') throw new Error('deployments/sepolia.json is empty or not JSON');
   const c = raw.contracts ?? raw.addresses ?? raw;
   const ens = raw.ens ?? {};
-  const parent: string = raw.parent ?? raw.parentName ?? ens.parent ?? ens.parentName ?? ens.name
-    ?? (raw.parentLabel ? `${raw.parentLabel}.eth` : 'send2trade.eth');
+  let parent: string = raw.parent ?? raw.parentName ?? ens.parent ?? ens.parentName ?? ens.name
+    ?? (raw.parentLabel ?? ens.parentLabel ? `${raw.parentLabel ?? ens.parentLabel}.eth` : 'send2trade.eth');
+  if (!parent.endsWith('.eth')) parent = `${parent}.eth`;
   let strategies: { label: string; address?: Address }[] = [];
   const s = raw.strategies ?? c.strategies;
-  if (Array.isArray(s)) strategies = s.map((x: any) => typeof x === 'string' ? { label: x } : { label: (x.label ?? x.name ?? '').replace(`.${parent}`, ''), address: x.address ?? x.addr });
-  else if (s && typeof s === 'object') strategies = Object.entries(s).map(([k, v]: [string, any]) => ({ label: k.replace(`.${parent}`, ''), address: typeof v === 'string' ? v as Address : v?.address }));
+  const clean = (l: string) => String(l).replace(`.${parent}`, '');
+  if (Array.isArray(s)) strategies = s.map((x: any) => typeof x === 'string' ? { label: clean(x) } : { label: clean(x.label ?? x.name ?? ''), address: x.address ?? x.router ?? x.addr });
+  else if (s && typeof s === 'object') strategies = Object.entries(s).map(([k, v]: [string, any]) => ({ label: clean(k), address: typeof v === 'string' ? v as Address : v?.address ?? v?.router }));
   const fb = raw.fromBlock ?? raw.deployBlock ?? raw.startBlock ?? raw.blockNumber ?? c.deployBlock;
   return {
     chainId: Number(raw.chainId ?? 11155111),
     parent,
-    market: c.market ?? c.Send2TradeMarket ?? c.resolver,
+    names: c.names ?? c.Send2TradeNames ?? c.resolver,
     scout: c.scout ?? c.ScoutAgent,
     ensRegistry: ens.ethRegistry ?? ens.registry ?? c.ensEthRegistry ?? SEPOLIA.ensEthRegistry,
     stateView: c.stateView ?? SEPOLIA.stateView,
@@ -77,9 +89,8 @@ const profileAbi = parseAbi([
 const stateViewAbi = parseAbi(['function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)']);
 
 export function dnsEncode(name: string): Hex {
-  const parts = name.split('.').filter(Boolean);
   const bytes: number[] = [];
-  for (const p of parts) {
+  for (const p of name.split('.').filter(Boolean)) {
     const b = new TextEncoder().encode(p);
     if (b.length > 63) throw new Error(`label too long: ${p}`);
     bytes.push(b.length, ...b);
@@ -88,7 +99,6 @@ export function dnsEncode(name: string): Hex {
   return toHex(new Uint8Array(bytes));
 }
 
-/** The 2LD label under .eth that holds the resolver in the ENSv2 .eth registry. */
 function ethLabel(name: string): string {
   const parts = name.toLowerCase().split('.');
   if (parts[parts.length - 1] !== 'eth' || parts.length < 2) throw new Error(`${name} is not a .eth name`);
@@ -97,7 +107,7 @@ function ethLabel(name: string): string {
 
 export async function findResolver(client: PublicClient, name: string, registry: Address = SEPOLIA.ensEthRegistry): Promise<Address> {
   const r = await client.readContract({ address: registry, abi: registryAbi, functionName: 'getResolver', args: [ethLabel(name)] });
-  if (!r || /^0x0+$/.test(r)) throw new Error(`ENS: no resolver set for ${ethLabel(name)}.eth in the ENSv2 .eth registry`);
+  if (!r || /^0x0+$/.test(r)) throw new Error(`ENS: ${ethLabel(name)}.eth has no resolver in the ENSv2 .eth registry yet`);
   return r;
 }
 
@@ -118,33 +128,47 @@ export async function readName(client: PublicClient, name: string, keys: string[
   return { resolver, node, address: addr, text };
 }
 
-/** Sender's primary ENS name via the Sepolia Universal Resolver. Returns null if none / unsupported. */
+/** Sender's primary ENS name via the Sepolia Universal Resolver. null if none / unsupported. */
 export async function primaryName(client: PublicClient, address: Address): Promise<string | null> {
   try { return await client.getEnsName({ address, universalResolverAddress: SEPOLIA.ensUniversalResolver }); } catch { return null; }
 }
 
 // ---------------------------------------------------------------- strategies
 
+/** Policy records the router reads on-chain, plus display / track-record keys. */
 export const STRATEGY_KEYS = [
-  'description', 's2t.kind', 's2t.tokenIn', 's2t.tokenOut', 's2t.tokenOutSymbol', 's2t.pool', 's2t.poolFee',
-  's2t.minIn', 's2t.maxIn', 's2t.slippageBps', 's2t.feeBps', 's2t.feeRecipient', 's2t.paused', 's2t.owner',
-  's2t.fills', 's2t.refusals', 's2t.volumeIn', 's2t.volumeOut', 's2t.feesEarned', 's2t.lastReceipt', 's2t.policy',
+  'description', 's2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.tokenOut', 's2t.paused',
+  's2t.owner', 's2t.executions', 's2t.rejections', 's2t.volumeEthWei', 's2t.volumeOut',
 ] as const;
+export const POLICY_KEYS = ['s2t.maxEth', 's2t.feeBps', 's2t.maxSlippageBps', 's2t.dailyCapEth', 's2t.paused'];
+
+export type OnchainScore = {
+  executions: number; wins: number; upliftBpsTotal: number; rejected: number;
+  winRate: number | null; avgUpliftBps: number | null; raw: Record<string, string>;
+};
 
 export type Strategy = {
   label: string;
   name: string; // full ENS name
-  address: Address; // resolved via ENS addr()
+  address: Address; // router clone, resolved via ENS addr()
   resolver: Address;
   records: Record<string, string>;
   description: string;
-  minIn: bigint; maxIn: bigint; feeBps: number; slippageBps: number; poolFee: number; paused: boolean;
-  owner: Address; ownerIsContract: boolean; trust: 'creator' | 'contract';
-  tokenOut: Address; symbolOut: string; pool: Hex;
-  fills: number; refusals: number; volumeIn: bigint; volumeOut: bigint; feesEarned: bigint;
-  spotOutPerEth: number | null; // output token per 1 ETH at the pool's current price (display units)
+  maxEth: bigint | null; dailyCap: bigint | null; feeBps: number | null; slippageBps: number | null; paused: boolean;
+  policyReadable: boolean;
+  owner: Address | null; ownerIsContract: boolean; trust: 'creator' | 'guarded' | 'unknown';
+  tokenOut: Address; symbolOut: string; poolFee: number; pool: Hex;
+  executions: number; rejections: number; volumeEth: bigint; volumeOut: bigint;
+  demoted: boolean | null; // null = this router build has no demotion flag
+  score: OnchainScore | null; // null = this router build has no scorecard()
+  spotOutPerEth: number | null; // USDC per 1 ETH at the pool's current price
 };
 
+export function parseEthDecimal(s: string | undefined): bigint | null {
+  if (!s || !/^\d+(\.\d{1,18})?$/.test(s.trim())) return null;
+  try { return parseEther(s.trim()); } catch { return null; }
+}
+const intOrNull = (s: string | undefined) => (s && /^\d+$/.test(s.trim()) ? Number(s.trim()) : null);
 const big = (s: string | undefined) => { try { return BigInt(s || '0'); } catch { return 0n; } };
 
 export async function listLabels(client: PublicClient, dep: Deployment): Promise<string[]> {
@@ -153,34 +177,53 @@ export async function listLabels(client: PublicClient, dep: Deployment): Promise
   return fromEns.length ? fromEns : dep.strategies.map((s) => s.label);
 }
 
+async function readScore(client: PublicClient, router: Address): Promise<OnchainScore | null> {
+  if (!hasFn('scorecard')) return null;
+  const fn = routerAbi.find((x: any) => x.type === 'function' && x.name === 'scorecard') as any;
+  const res: any = await client.readContract({ address: router, abi: routerAbi, functionName: 'scorecard' });
+  const vals: unknown[] = Array.isArray(res) ? res : fn.outputs.length === 1 && typeof res === 'object' ? Object.values(res) : [res];
+  const raw: Record<string, string> = {};
+  fn.outputs.forEach((o: any, i: number) => { raw[o.name || `v${i}`] = String(vals[i]); });
+  const find = (...re: RegExp[]) => { const k = Object.keys(raw).find((k) => re.some((r) => r.test(k))); return k ? Number(raw[k]) : 0; };
+  const executions = find(/exec/i), wins = find(/win/i), upliftBpsTotal = find(/uplift/i), rejected = find(/reject/i);
+  return { executions, wins, upliftBpsTotal, rejected, winRate: executions ? wins / executions : null, avgUpliftBps: executions ? upliftBpsTotal / executions : null, raw };
+}
+
 export async function inspect(client: PublicClient, dep: Deployment, labelOrName: string): Promise<Strategy> {
   const name = labelOrName.endsWith(`.${dep.parent}`) ? labelOrName : `${labelOrName}.${dep.parent}`;
   const label = name.slice(0, -(dep.parent.length + 1));
   const r = await readName(client, name, [...STRATEGY_KEYS], dep.ensRegistry);
-  if (!r.address || /^0x0+$/.test(r.address)) throw new Error(`ENS: ${name} has no address`);
+  if (!r.address || /^0x0+$/.test(r.address)) throw new Error(`ENS: ${name} has no address record`);
   const t = r.text;
-  const owner = (t['s2t.owner'] ? getAddress(t['s2t.owner']) : '0x0000000000000000000000000000000000000000') as Address;
-  const code = await client.getCode({ address: owner }).catch(() => undefined);
+  const router = r.address;
+  const owner = t['s2t.owner'] && /^0x[0-9a-fA-F]{40}$/.test(t['s2t.owner']) ? getAddress(t['s2t.owner']) : null;
+  const [code, tokenOut, poolFee, pool, onchainPolicy, demoted, score] = await Promise.all([
+    owner ? client.getCode({ address: owner }).catch(() => undefined) : undefined,
+    client.readContract({ address: router, abi: routerAbi, functionName: 'tokenOut' }) as Promise<Address>,
+    client.readContract({ address: router, abi: routerAbi, functionName: 'poolFee' }) as Promise<number>,
+    client.readContract({ address: router, abi: routerAbi, functionName: 'poolId' }) as Promise<Hex>,
+    client.readContract({ address: router, abi: routerAbi, functionName: 'policy' }).catch(() => null) as Promise<any>,
+    hasFn('demoted') ? (client.readContract({ address: router, abi: routerAbi, functionName: 'demoted' }) as Promise<boolean>).catch(() => null) : Promise.resolve(null),
+    readScore(client, router).catch(() => null),
+  ]);
   const ownerIsContract = !!code && code !== '0x';
   let spotOutPerEth: number | null = null;
-  const pool = (t['s2t.pool'] || '0x') as Hex;
-  if (pool.length === 66) {
-    try {
-      const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [pool] });
-      spotOutPerEth = Number(formatUnits(spotOut(10n ** 18n, sqrtP), decimalsOf(t['s2t.tokenOutSymbol'])));
-    } catch { /* pool read failed: leave null, UI shows "n/a" */ }
-  }
+  try {
+    const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [pool] });
+    spotOutPerEth = Number(spotOut(10n ** 18n, sqrtP)) / 1e6;
+  } catch { /* leave null */ }
   return {
-    label, name, address: r.address, resolver: r.resolver, records: t,
+    label, name, address: router, resolver: r.resolver, records: t,
     description: t.description || '',
-    minIn: big(t['s2t.minIn']), maxIn: big(t['s2t.maxIn']),
-    feeBps: Number(t['s2t.feeBps'] || 0), slippageBps: Number(t['s2t.slippageBps'] || 0), poolFee: Number(t['s2t.poolFee'] || 0),
-    paused: t['s2t.paused'] === '1',
-    owner, ownerIsContract, trust: ownerIsContract ? 'contract' : 'creator',
-    tokenOut: (t['s2t.tokenOut'] || '0x') as Address, symbolOut: t['s2t.tokenOutSymbol'] || '?', pool,
-    fills: Number(t['s2t.fills'] || 0), refusals: Number(t['s2t.refusals'] || 0),
-    volumeIn: big(t['s2t.volumeIn']), volumeOut: big(t['s2t.volumeOut']), feesEarned: big(t['s2t.feesEarned']),
-    spotOutPerEth,
+    maxEth: parseEthDecimal(t['s2t.maxEth']), dailyCap: parseEthDecimal(t['s2t.dailyCapEth']),
+    feeBps: intOrNull(t['s2t.feeBps']), slippageBps: intOrNull(t['s2t.maxSlippageBps']),
+    paused: t['s2t.paused'] === '1' || t['s2t.paused'] === 'true',
+    policyReadable: onchainPolicy ? Boolean(onchainPolicy[0]) : false,
+    owner, ownerIsContract, trust: owner ? (ownerIsContract ? 'guarded' : 'creator') : 'unknown',
+    tokenOut, symbolOut: t['s2t.tokenOut'] || 'USDC', poolFee: Number(poolFee), pool,
+    executions: Number(t['s2t.executions'] || 0), rejections: Number(t['s2t.rejections'] || 0),
+    volumeEth: big(t['s2t.volumeEthWei']), volumeOut: big(t['s2t.volumeOut']),
+    demoted, score, spotOutPerEth,
   };
 }
 
@@ -189,117 +232,124 @@ export async function listStrategies(client: PublicClient, dep: Deployment): Pro
   return Promise.all(labels.map((l) => inspect(client, dep, l)));
 }
 
-export function decimalsOf(symbol?: string) { return symbol === 'USDC' || symbol === 'USDT' ? 6 : 18; }
-
-/** Output at the pool's spot price (token1 per token0 = (sqrtP / 2^96)^2), before LP fee and impact. */
+/** Output at the pool's spot price (token1 per token0 = (sqrtP / 2^96)^2). */
 export function spotOut(amountIn: bigint, sqrtPriceX96: bigint): bigint {
   return (amountIn * sqrtPriceX96 * sqrtPriceX96) >> 192n;
 }
 
 // ---------------------------------------------------------------- preview / simulate
 
-export type Reason = 'OK' | 'PAUSED' | 'BELOW_MIN' | 'OVER_MAX_ETH' | 'SLIPPAGE_OR_SWAP_FAIL' | 'UNKNOWN';
-export function reasonOf(s: string): Reason {
-  if (!s) return 'OK';
-  if (s === 'paused') return 'PAUSED';
-  if (s === 'below-min') return 'BELOW_MIN';
-  if (s === 'above-max') return 'OVER_MAX_ETH';
-  if (s === 'slippage') return 'SLIPPAGE_OR_SWAP_FAIL';
-  return 'UNKNOWN';
-}
-
 export type Preview = {
   name: string; address: Address; ethIn: bigint;
-  policy: string; reason: Reason; // straight from the contract's policyCheck(amount)
-  fee: bigint; swapIn: bigint;
-  spotOut: bigint | null; // at pool spot, after LP fee, before impact
-  minOut: bigint | null; // the worst fill the slippage cap allows
+  reason: Reason; // the router's own preview(sender, ethIn)
+  minOut: bigint; fee: bigint; // from preview(): the price floor the swap must clear, and the fee
+  expectedOut: bigint | null; // at pool spot after LP fee, before impact (display)
   gasOk: boolean | null; gasError?: string; // eth_estimateGas of the real transfer from `sender`
 };
 
 export async function preview(client: PublicClient, dep: Deployment, s: Strategy, ethIn: bigint, sender?: Address): Promise<Preview> {
-  const policy = await client.readContract({ address: s.address, abi: strategyAgentAbi, functionName: 'policyCheck', args: [ethIn] }) as string;
-  const fee = (ethIn * BigInt(s.feeBps)) / 10_000n;
-  const swapIn = ethIn - fee;
-  let so: bigint | null = null, minOut: bigint | null = null;
-  if (s.pool.length === 66) {
-    try {
-      const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [s.pool] });
-      so = (spotOut(swapIn, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n;
-      minOut = (so * BigInt(10_000 - s.slippageBps)) / 10_000n;
-    } catch { /* leave null */ }
-  }
+  const zero = '0x0000000000000000000000000000000000000000' as Address;
+  const [r, minOut, fee] = await client.readContract({ address: s.address, abi: routerAbi, functionName: 'preview', args: [sender ?? zero, ethIn] }) as [number, bigint, bigint];
+  let expectedOut: bigint | null = null;
+  try {
+    const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [s.pool] });
+    expectedOut = (spotOut(ethIn - fee, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n;
+  } catch { /* leave null */ }
   let gasOk: boolean | null = null, gasError: string | undefined;
   if (sender) {
     try { await client.estimateGas({ account: sender, to: s.address, value: ethIn }); gasOk = true; }
     catch (e: any) { gasOk = false; gasError = (e?.shortMessage || e?.message || String(e)).split('\n')[0]; }
   }
-  return { name: s.name, address: s.address, ethIn, policy, reason: reasonOf(policy), fee, swapIn, spotOut: so, minOut, gasOk, gasError };
+  return { name: s.name, address: s.address, ethIn, reason: reasonName(r), minOut, fee, expectedOut, gasOk, gasError };
 }
 
 // ---------------------------------------------------------------- events / receipts
 
 export type Fill = {
-  kind: 'filled' | 'refused';
-  strategy: Address; label?: string;
-  from: Address; ethIn: bigint; amountOut: bigint; fee: bigint; reason: string;
+  kind: 'executed' | 'rejected';
+  router: Address; label?: string;
+  sender: Address; ethIn: bigint; fee: bigint; amountOut: bigint;
+  oracleOut: bigint | null; benchmarkOut: bigint | null;
+  reason: Reason | null;
+  feeWaived: boolean; demotedHere: boolean; refundEscrowed: boolean;
   txHash: Hex; blockNumber: bigint; logIndex: number;
 };
 
-export function parseStrategyLog(log: Log): Fill | null {
-  try {
-    const ev = decodeEventLog({ abi: strategyAgentAbi, data: log.data, topics: log.topics }) as any;
-    const base = { strategy: getAddress(log.address), txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0 };
-    if (ev.eventName === 'Filled') return { ...base, kind: 'filled', from: ev.args.from, ethIn: ev.args.amountIn, amountOut: ev.args.amountOut, fee: ev.args.fee, reason: '' };
-    if (ev.eventName === 'Refused') return { ...base, kind: 'refused', from: ev.args.from, ethIn: ev.args.amount, amountOut: 0n, fee: 0n, reason: ev.args.reason };
-  } catch { /* not ours */ }
-  return null;
+/** Decodes every router event in a set of logs and folds them into one Fill per tx+router. */
+export function foldLogs(logs: Log[]): Fill[] {
+  const byKey = new Map<string, Fill>();
+  const side: { key: string; name: string; args: any }[] = [];
+  for (const log of logs) {
+    let ev: any;
+    try { ev = decodeEventLog({ abi: routerAbi, data: log.data, topics: log.topics }); } catch { continue; }
+    const router = getAddress(log.address);
+    const key = `${log.transactionHash}:${router}`;
+    const a = ev.args ?? {};
+    const base = { router, txHash: log.transactionHash as Hex, blockNumber: log.blockNumber ?? 0n, logIndex: log.logIndex ?? 0, feeWaived: false, demotedHere: false, refundEscrowed: false };
+    if (ev.eventName === 'Executed') {
+      byKey.set(key, { ...base, kind: 'executed', sender: a.sender, ethIn: a.ethIn, fee: a.fee, amountOut: a.amountOut, oracleOut: a.oracleOut ?? null, benchmarkOut: a.benchmarkOut ?? a.benchmark ?? null, reason: 'OK' });
+    } else if (ev.eventName === 'Rejected') {
+      byKey.set(key, { ...base, kind: 'rejected', sender: a.sender, ethIn: a.ethIn, fee: 0n, amountOut: 0n, oracleOut: null, benchmarkOut: null, reason: reasonName(a.reason) });
+    } else side.push({ key, name: ev.eventName, args: a });
+  }
+  for (const s of side) {
+    const f = byKey.get(s.key);
+    if (!f) continue;
+    if (s.name === 'FeeWaived') { f.feeWaived = true; if (f.benchmarkOut === null) f.benchmarkOut = s.args.benchmark ?? s.args.benchmarkOut ?? null; }
+    if (s.name === 'Demoted') f.demotedHere = true;
+    if (s.name === 'RefundEscrowed') f.refundEscrowed = true;
+  }
+  return [...byKey.values()];
 }
 
-const filledEvent = strategyAgentAbi.find((x: any) => x.type === 'event' && x.name === 'Filled') as any;
-const refusedEvent = strategyAgentAbi.find((x: any) => x.type === 'event' && x.name === 'Refused') as any;
+const routerEvents = routerAbi.filter((x: any) => x.type === 'event') as any[];
 
-/** All Filled/Refused events of the given strategies, oldest first. Chunked for public RPC limits. */
+/** All router events of the given strategies, oldest first. Chunked for public RPC log limits. */
 export async function history(client: PublicClient, addresses: Address[], fromBlock: bigint, chunk = 45_000n): Promise<Fill[]> {
   if (!addresses.length) return [];
   const latest = await client.getBlockNumber();
-  const out: Fill[] = [];
-  for (let from = fromBlock || latest - 40_000n; from <= latest; from += chunk) {
+  const logs: Log[] = [];
+  for (let from = fromBlock || (latest > 40_000n ? latest - 40_000n : 0n); from <= latest; from += chunk) {
     const to = from + chunk - 1n > latest ? latest : from + chunk - 1n;
-    const logs = await client.getLogs({ address: addresses, events: [filledEvent, refusedEvent], fromBlock: from, toBlock: to });
-    for (const l of logs) { const f = parseStrategyLog(l as Log); if (f) out.push(f); }
+    logs.push(...(await client.getLogs({ address: addresses, events: routerEvents, fromBlock: from, toBlock: to })) as Log[]);
   }
-  return out.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : Number(a.blockNumber - b.blockNumber)));
+  return foldLogs(logs).sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : Number(a.blockNumber - b.blockNumber)));
 }
 
-/** Price quality of a fill in bps vs the pool's spot price one block earlier (after LP fee). Negative = worse than spot. */
-export async function priceQualityBps(client: PublicClient, dep: Deployment, s: Pick<Strategy, 'pool' | 'poolFee' | 'feeBps'>, f: Fill): Promise<number | null> {
-  if (f.kind !== 'filled' || s.pool.length !== 66) return null;
-  try {
-    const [sqrtP] = await client.readContract({ address: dep.stateView, abi: stateViewAbi, functionName: 'getSlot0', args: [s.pool], blockNumber: f.blockNumber - 1n });
-    const swapIn = f.ethIn - f.fee;
-    const ref = (spotOut(swapIn, sqrtP) * BigInt(1_000_000 - s.poolFee)) / 1_000_000n;
-    if (ref === 0n) return null;
-    return Number(((f.amountOut - ref) * 1_000_000n) / ref) / 100;
-  } catch { return null; }
-}
+/** bps of a vs reference b; negative = a is worse. */
+export const bpsVs = (a: bigint, b: bigint | null) => (b && b > 0n ? Number(((a - b) * 100_000n) / b) / 10 : null);
+/** Price quality: executed output vs the Chainlink-derived oracleOut the router emitted. */
+export const qualityBps = (f: Fill) => (f.kind === 'executed' ? bpsVs(f.amountOut, f.oracleOut) : null);
+/** Uplift: executed output vs the plain-Uniswap benchmark the router emitted (if this build emits one). */
+export const upliftBps = (f: Fill) => (f.kind === 'executed' ? bpsVs(f.amountOut, f.benchmarkOut) : null);
 
-export type Scorecard = { allowed: number; rejected: number; successRate: number | null; volumeEth: string; avgQualityBps: number | null };
-export function scorecard(fills: Fill[], quality: (number | null)[] = []): Scorecard {
-  const allowed = fills.filter((f) => f.kind === 'filled');
-  const q = quality.filter((x): x is number => x !== null);
+export type Scorecard = {
+  allowed: number; rejected: number; successRate: number | null; volumeEth: string;
+  avgQualityBps: number | null; wins: number | null; winRate: number | null; avgUpliftBps: number | null;
+  feesPaidEth: string; feesWaived: number;
+};
+export function scorecard(fills: Fill[]): Scorecard {
+  const ex = fills.filter((f) => f.kind === 'executed');
+  const avg = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const withBench = ex.filter((f) => f.benchmarkOut !== null);
+  const wins = withBench.filter((f) => f.amountOut > (f.benchmarkOut as bigint)).length;
   return {
-    allowed: allowed.length,
-    rejected: fills.length - allowed.length,
-    successRate: fills.length ? allowed.length / fills.length : null,
-    volumeEth: formatEther(allowed.reduce((a, f) => a + f.ethIn, 0n)),
-    avgQualityBps: q.length ? q.reduce((a, b) => a + b, 0) / q.length : null,
+    allowed: ex.length,
+    rejected: fills.length - ex.length,
+    successRate: fills.length ? ex.length / fills.length : null,
+    volumeEth: formatEther(ex.reduce((a, f) => a + f.ethIn, 0n)),
+    avgQualityBps: avg(ex.map(qualityBps)),
+    wins: withBench.length ? wins : null,
+    winRate: withBench.length ? wins / withBench.length : null,
+    avgUpliftBps: avg(withBench.map(upliftBps)),
+    feesPaidEth: formatEther(ex.filter((f) => !f.feeWaived).reduce((a, f) => a + f.fee, 0n)),
+    feesWaived: ex.filter((f) => f.feeWaived).length,
   };
 }
 
 // ---------------------------------------------------------------- execute
 
-export type ExecResult = { name: string; to: Address; txHash: Hex; status: 'filled' | 'refused' | 'reverted'; fill: Fill | null; blockNumber: bigint; gasUsed: bigint };
+export type ExecResult = { name: string; to: Address; txHash: Hex; status: 'executed' | 'rejected' | 'reverted'; fill: Fill | null; blockNumber: bigint; gasUsed: bigint };
 
 /** Sends a plain ETH transfer to the strategy's ENS name (resolved via ENS right before sending). */
 export async function execute(client: PublicClient, wallet: WalletClient, dep: Deployment, labelOrName: string, ethIn: bigint): Promise<ExecResult> {
@@ -307,34 +357,42 @@ export async function execute(client: PublicClient, wallet: WalletClient, dep: D
   const account = wallet.account;
   if (!account) throw new Error('wallet has no account');
   const txHash = await wallet.sendTransaction({ account, chain: sepolia, to: s.address, value: ethIn });
+  return receiptOf(client, s, txHash);
+}
+
+export async function receiptOf(client: PublicClient, s: Pick<Strategy, 'name' | 'address' | 'label'>, txHash: Hex): Promise<ExecResult> {
   const rcpt = await client.waitForTransactionReceipt({ hash: txHash, timeout: 180_000 });
-  let fill: Fill | null = null;
-  for (const l of rcpt.logs) {
-    if (getAddress(l.address) !== getAddress(s.address)) continue;
-    const f = parseStrategyLog(l as Log);
-    if (f) { fill = { ...f, label: s.label }; break; }
-  }
+  const fill = foldLogs(rcpt.logs.filter((l) => getAddress(l.address) === getAddress(s.address)) as Log[])[0] ?? null;
+  if (fill) fill.label = s.label;
   return { name: s.name, to: s.address, txHash, status: rcpt.status !== 'success' ? 'reverted' : fill?.kind ?? 'reverted', fill, blockNumber: rcpt.blockNumber, gasUsed: rcpt.gasUsed };
 }
 
 // ---------------------------------------------------------------- client-agent selection
 
-export type Ranked = { strategy: Strategy; preview: Preview | null; eligible: boolean; why: string; score: number };
+export type Ranked = { strategy: Strategy; preview: Preview | null; eligible: boolean; why: string };
 
-/** Selection rule: drop paused / out-of-band (contract policyCheck), then rank by expected output
- *  after the strategy fee and LP fee (equivalently: fee + price quality), tie-break by more fills. */
+/** Selection rule (Nick, Dec 6): strategies are paid only for beating a plain Uniswap swap.
+ *  1. drop paused / unreadable / over maxEth, and anything the router's own preview() rejects;
+ *  2. demoted strategies only if nothing else fits;
+ *  3. rank by on-chain win rate vs plain swap, then average uplift, then lower fee, then expected output. */
 export async function rankStrategies(client: PublicClient, dep: Deployment, strategies: Strategy[], ethIn: bigint, sender?: Address): Promise<Ranked[]> {
   const ranked = await Promise.all(strategies.map(async (s): Promise<Ranked> => {
-    if (s.paused) return { strategy: s, preview: null, eligible: false, why: 'paused', score: -1 };
-    if (ethIn > s.maxIn) return { strategy: s, preview: null, eligible: false, why: `maxIn ${formatEther(s.maxIn)} ETH < ${formatEther(ethIn)} ETH`, score: -1 };
-    if (ethIn < s.minIn) return { strategy: s, preview: null, eligible: false, why: `minIn ${formatEther(s.minIn)} ETH > ${formatEther(ethIn)} ETH`, score: -1 };
+    if (s.paused) return { strategy: s, preview: null, eligible: false, why: 'paused (s2t.paused)' };
+    if (s.maxEth !== null && ethIn > s.maxEth) return { strategy: s, preview: null, eligible: false, why: `s2t.maxEth ${formatEther(s.maxEth)} ETH < ${formatEther(ethIn)} ETH` };
     const p = await preview(client, dep, s, ethIn, sender);
-    if (p.reason !== 'OK') return { strategy: s, preview: p, eligible: false, why: `policyCheck: ${p.policy}`, score: -1 };
-    if (p.gasOk === false) return { strategy: s, preview: p, eligible: false, why: `simulation failed: ${p.gasError}`, score: -1 };
-    const score = p.spotOut !== null ? Number(p.spotOut) : 1e18 - s.feeBps;
-    return { strategy: s, preview: p, eligible: true, why: `fee ${s.feeBps} bps, LP ${s.poolFee / 10_000}%`, score };
+    if (p.reason !== 'OK') return { strategy: s, preview: p, eligible: false, why: `router preview(): ${p.reason}` };
+    if (p.gasOk === false) return { strategy: s, preview: p, eligible: false, why: `simulation failed: ${p.gasError}` };
+    return { strategy: s, preview: p, eligible: true, why: `fee ${s.feeBps} bps · LP ${s.poolFee / 10_000}%${s.demoted ? ' · DEMOTED' : ''}` };
   }));
-  return ranked.sort((a, b) => (b.score - a.score) || (b.strategy.fills - a.strategy.fills));
+  const key = (r: Ranked) => [
+    r.eligible ? 1 : 0,
+    r.strategy.demoted ? 0 : 1,
+    r.strategy.score?.winRate ?? -1,
+    r.strategy.score?.avgUpliftBps ?? -1e9,
+    -(r.strategy.feeBps ?? 1e9),
+    Number(r.preview?.expectedOut ?? 0n),
+  ];
+  return ranked.sort((a, b) => { const ka = key(a), kb = key(b); for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i]; return 0; });
 }
 
 export const txUrl = (h: string) => `${EXPLORER}/tx/${h}`;
