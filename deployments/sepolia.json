@@ -151,52 +151,115 @@
   },
   "ensApp": "Not verified: send2trade.eth uses our own resolver (Send2TradeNames) on ENSv2 Sepolia; the film should use the web Edit policy panel (Send2TradeNames.setText) for the live edit.",
   "guaranteeBuild": {
-    "note": "Best-execution bond build (GuaranteePaid, bond/requestUnbond/unbond, guaranteeStats, s2t.guaranteed/s2t.bond records). Deployed under its own parent s2t-guarantee.eth so the five live send2trade.eth names (whose routers are immutable clones of the earlier implementation, without the bond) keep working unchanged. Folding the bond into send2trade.eth needs a new Send2TradeNames + router clones; not done before the 15:50 freeze.",
+    "note": "Guarantee + limit-order build under s2t-guarantee.eth (best-execution bond, GuaranteePaid, s2t.guaranteed/s2t.bond, and s2t.minUsdcPerEth limit names with Reason LIMIT_NOT_MET = 7, appended). The five send2trade.eth names are unchanged.",
     "parent": {
       "name": "s2t-guarantee.eth",
       "registerTx": "0x4489852015db219946b1fcf33b92c39f5faac766a4b68bffe7506be773830af0",
-      "resolver": "0x95FA4c1dEad86C7b30F254783F051d1D6A123448"
+      "resolver": "0x2EF2Bac45F19005E80EccB3c75dAeb4174b949f1"
     },
     "routerImplementation": {
-      "address": "0xB839ab372cbfBFe8b06Fe266049e89db5123ab71",
-      "tx": "0xb61cb2b69d0b715c8f4e1b0bb3db582711dce0bba9770001a28eca573a510438",
+      "address": "0xd127eF497C2A4c9c73af52701d11E36030B48514",
+      "tx": "0xb693b166484fe4bef06eb61e6f500ec2c3e01d0778a46cbccc987dba800394ba",
       "abi": "deployments/abi/StrategyRouterGuarantee.json"
     },
     "names": {
-      "address": "0x95FA4c1dEad86C7b30F254783F051d1D6A123448",
-      "tx": "0x041cdbde7fb75a2d7e66cbb579f4767c83374fc2ab86ecf2febd35070bcfd96e",
+      "address": "0x2EF2Bac45F19005E80EccB3c75dAeb4174b949f1",
+      "tx": "0x880fd343ffff4103a1646c6e36cbf00fcb1ef8a34aefde01e5f60a184abf1d39",
       "abi": "deployments/abi/Send2TradeNamesGuarantee.json"
     },
     "strategies": [
       {
         "name": "eth-to-usdc.s2t-guarantee.eth",
-        "router": "0x92640a66006EA59a141D60B7Fccb34Fa9100790F",
+        "router": "0x971b1d65C9fAA029781a9fDc6098cbcaE57B3A38",
         "poolFee": 0,
         "bonded": false
       },
       {
         "name": "tight-guard.s2t-guarantee.eth",
-        "router": "0x64624A56fb47a143B4d2012AA10c24EA56266147",
+        "router": "0x54f0D415D2E9323840598b47fC5474A6005EC2E5",
         "poolFee": 100,
         "bonded": false
       },
       {
         "name": "fast-lane.s2t-guarantee.eth",
-        "router": "0x94b9C157242b1aE55fB39106fC34AA9EBF10B2ad",
+        "router": "0xe6EDC10976C2e7ED9D5e4fB4883429D3F3Bbc37E",
         "poolFee": 3000,
         "bonded": true,
-        "bondTx": "0x5c223459f9196d95b73bd6947f1c8535f2239a3713299ece81be632fd4eb98f5"
+        "bondTx": "0x5f2ae315373d63eadea65a3e3ae193a4f8c193216b60268703ff0ee9dead2461"
+      },
+      {
+        "name": "limit-46000.s2t-guarantee.eth",
+        "router": "0x49371219C77F5B0f356046F67D4a1836f98359dD",
+        "poolFee": 0,
+        "limit": true,
+        "minUsdcPerEth": "46000"
       }
     ],
-    "scoutAgent": "0x805E048bB2442a68251a9bEeEdBAEa373F4139A0",
+    "scoutAgent": "0x9DDA819c39F8Bd46e062791211f0324d9Eafbd17",
     "records": {
       "s2t.guaranteed": "\"1\" while bondBalance > 0, else \"0\" (computed live by the resolver)",
-      "s2t.bond": "bond balance in USDC base units, 6 decimals (e.g. \"975948\" = 0.975948 USDC); no unit suffix"
+      "s2t.bond": "bond balance in USDC base units, 6 decimals (e.g. \"975948\" = 0.975948 USDC); no unit suffix",
+      "s2t.minUsdcPerEth": "optional decimal USDC per 1 ETH (e.g. \"46000\"); empty = no limit; unparseable = POLICY_UNREADABLE"
     },
     "liveProof": {
       "tx": "0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f",
       "file": "docs/proof/guarantee-live.jsonl"
     },
-    "unbondDelaySeconds": 600
+    "unbondDelaySeconds": 600,
+    "previous": {
+      "note": "first guarantee deployment (bond only); its routers now fail closed after s2t-guarantee.eth was repointed",
+      "routerImplementation": {
+        "address": "0xB839ab372cbfBFe8b06Fe266049e89db5123ab71",
+        "tx": "0xb61cb2b69d0b715c8f4e1b0bb3db582711dce0bba9770001a28eca573a510438",
+        "abi": "deployments/abi/StrategyRouterGuarantee.json"
+      },
+      "names": {
+        "address": "0x95FA4c1dEad86C7b30F254783F051d1D6A123448",
+        "tx": "0x041cdbde7fb75a2d7e66cbb579f4767c83374fc2ab86ecf2febd35070bcfd96e",
+        "abi": "deployments/abi/Send2TradeNamesGuarantee.json"
+      },
+      "strategies": [
+        {
+          "name": "eth-to-usdc.s2t-guarantee.eth",
+          "router": "0x92640a66006EA59a141D60B7Fccb34Fa9100790F",
+          "poolFee": 0,
+          "bonded": false
+        },
+        {
+          "name": "tight-guard.s2t-guarantee.eth",
+          "router": "0x64624A56fb47a143B4d2012AA10c24EA56266147",
+          "poolFee": 100,
+          "bonded": false
+        },
+        {
+          "name": "fast-lane.s2t-guarantee.eth",
+          "router": "0x94b9C157242b1aE55fB39106fC34AA9EBF10B2ad",
+          "poolFee": 3000,
+          "bonded": true,
+          "bondTx": "0x5c223459f9196d95b73bd6947f1c8535f2239a3713299ece81be632fd4eb98f5"
+        }
+      ],
+      "liveProof": {
+        "tx": "0x22f658cb5e0c27f1cb53892d04a84a11a1529f932e352b591a9af7dfcd1aa59f",
+        "file": "docs/proof/guarantee-live.jsonl"
+      }
+    },
+    "setResolverTx": "0x82f0fbaeec4491b2298108fc747f98ba45aebad44191560148b452339d666d9c",
+    "reasons": [
+      "OK",
+      "PAUSED",
+      "OVER_MAX_ETH",
+      "DAILY_CAP",
+      "ORACLE_STALE",
+      "SLIPPAGE_OR_SWAP_FAIL",
+      "POLICY_UNREADABLE",
+      "LIMIT_NOT_MET"
+    ],
+    "limitLiveProof": {
+      "file": "docs/proof/limit-live.jsonl",
+      "refused": "0x1b958f120bb3b73c76dfd1413e58d47afa57db06933f29b3b6fc6ed00e48391e",
+      "edit": "0xa2d6effcc56720ccca61ff3e62048ffc94a8c2e4b4d377c28ba12f9689f4d4cf",
+      "filled": "0xc365a94b93e98970b724ef381ee30a779cb82db0be048f9365949d61dd4083fb"
+    }
   }
 }
